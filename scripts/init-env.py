@@ -29,7 +29,7 @@ def main():
         text = (f'HOUSECALL_DOMAIN={args.domain}\n'
                 f'HOUSECALL_ORIGIN=https://{args.domain}\n'
                 f'HOUSECALL_PUBLIC_URL=https://{args.domain}\n'
-                'HOUSECALL_IMAGE=ghcr.io/strnadchristopher/housecall:0.4.0\n'
+                'HOUSECALL_IMAGE=ghcr.io/strnadchristopher/housecall:0.4.3\n'
                 f'SFU_PUBLIC_IP={args.public_ip}\nSFU_PORT=50000\nSFU_HOST_BIND=0.0.0.0\n'
                 'HOUSECALL_SETUP_TOKEN=\nHOUSECALL_MEDIA_KEY=\nPUSH_TOKEN_KEY=\n')
     else:

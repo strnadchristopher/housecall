@@ -26,8 +26,9 @@ runs:
       shell: bash
       run: |
         if [ "$RUNNER_OS" = macOS ]; then
-          export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
-          echo /opt/homebrew/bin >> "$GITHUB_PATH"; echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"   # later lines win
+          # Match setup-node on hosted runners, without changing the machine's default Node.
+          export PATH="$HOME/.cargo/bin:/opt/homebrew/opt/node@22/bin:/opt/homebrew/bin:$PATH"
+          printf '%s\n' /opt/homebrew/bin /opt/homebrew/opt/node@22/bin "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           ROOT="$HOME/ci-runner/cache/target"
         else
           ROOT=/cache/target

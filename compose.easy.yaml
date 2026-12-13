@@ -3,7 +3,7 @@
 name: housecall-easy
 services:
   data-init:
-    image: ${HOUSECALL_IMAGE:-ghcr.io/strnadchristopher/housecall:0.4.0}
+    image: ${HOUSECALL_IMAGE:-ghcr.io/strnadchristopher/housecall:0.4.3}
     user: 0:0
     entrypoint:
     - /bin/sh
@@ -88,7 +88,7 @@ services:
     - ALL
     mem_limit: 1g
     pids_limit: 128
-    image: ${HOUSECALL_IMAGE:-ghcr.io/strnadchristopher/housecall:0.4.0}
+    image: ${HOUSECALL_IMAGE:-ghcr.io/strnadchristopher/housecall:0.4.3}
   scanner-init:
     image: clamav/clamav:1.4
     user: 0:0
