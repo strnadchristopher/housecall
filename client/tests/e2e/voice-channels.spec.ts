@@ -121,7 +121,11 @@ test("voice channels are their own group; one click joins, everyone sees who is 
     connection.close(); connection.dispatchEvent(new Event('connectionstatechange'));
   });
   await expect(ownerPage.locator('.hc-header h1')).toHaveText(previous);
-  await ownerPage.getByTestId('call-dock').getByRole('button', { name: 'Leave', exact: true }).click();
+  const failedDock = ownerPage.getByTestId('call-dock');
+  await expect(failedDock).toContainText('Call failed');
+  await expect(failedDock.getByRole('button', { name: 'Try again', exact: true })).toBeVisible();
+  await failedDock.getByRole('button', { name: 'Dismiss', exact: true }).click();
+  await expect(failedDock).toHaveCount(0);
   await expect(ownerPage.locator('.hc-header h1')).toHaveText(previous);
   for (const page of [ownerPage, bob]) await page.context().close();
 });
