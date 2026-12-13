@@ -103,6 +103,96 @@ async fn plex_browse_token_header_and_sanitized_dtos_fixture() {
         assert!(!request.lines().next().unwrap().contains("fixture-secret"));
     }
 }
+/// One raw HTTP response per connection, so a test controls status, headers and body bytes.
+fn raw_fixture(
+    responses: Vec<Vec<u8>>,
+) -> (String, Arc<Mutex<Vec<String>>>, std::thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}/", listener.local_addr().unwrap());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let captured = seen.clone();
+    let worker = std::thread::spawn(move || {
+        for response in responses {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
+            let mut bytes = Vec::new();
+            let mut buffer = [0; 4096];
+            while !String::from_utf8_lossy(&bytes).contains("\r\n\r\n") {
+                let n = socket.read(&mut buffer).unwrap();
+                if n == 0 {
+                    break;
+                }
+                bytes.extend_from_slice(&buffer[..n]);
+            }
+            captured
+                .lock()
+                .unwrap()
+                .push(String::from_utf8_lossy(&bytes).into_owned());
+            let _ = socket.write_all(&response);
+        }
+    });
+    (origin, seen, worker)
+}
+fn image_response(mime: &str, body: &[u8]) -> Vec<u8> {
+    let mut response = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    )
+    .into_bytes();
+    response.extend_from_slice(body);
+    response
+}
+#[tokio::test]
+async fn plex_thumb_is_a_bounded_checked_image_and_never_follows_redirects() {
+    let jpeg = [0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4];
+    let mut oversized = vec![0xff, 0xd8, 0xff];
+    oversized.resize(housecall_activities::plex::MAX_THUMB + 1, 0);
+    let mut chunked = b"HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n".to_vec();
+    for _ in 0..3 {
+        chunked.extend_from_slice(b"100000\r\n");
+        chunked.extend_from_slice(&vec![0xff; 0x100000]);
+        chunked.extend_from_slice(b"\r\n");
+    }
+    chunked.extend_from_slice(b"0\r\n\r\n");
+    let (origin, seen, worker) = raw_fixture(vec![
+        image_response("image/jpeg; charset=binary", &jpeg),
+        b"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:9/elsewhere.jpg\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
+        image_response("text/html", b"<script>alert(1)</script>"),
+        image_response("image/svg+xml", b"<svg xmlns='http://www.w3.org/2000/svg'/>"),
+        image_response("image/png", b"<html>not a png</html>"),
+        image_response("image/jpeg", &oversized),
+        chunked,
+        b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
+    ]);
+    let plex = Plex::new(&origin, "fixture-secret".into()).unwrap();
+    let thumb = plex.thumb("42").await.unwrap();
+    assert_eq!(thumb.mime, "image/jpeg");
+    assert_eq!(thumb.bytes, jpeg);
+    for reason in [
+        "redirect",
+        "html",
+        "svg",
+        "mislabelled bytes",
+        "declared too large",
+        "chunked too large",
+        "missing",
+    ] {
+        assert!(plex.thumb("42").await.is_err(), "accepted {reason}");
+    }
+    assert!(plex.thumb("../../identity").await.is_err());
+    assert!(plex.thumb("").await.is_err());
+    worker.join().unwrap();
+    let requests = seen.lock().unwrap();
+    assert_eq!(requests.len(), 8, "invalid ids never reach the provider");
+    for request in requests.iter() {
+        assert!(request.starts_with("GET /library/metadata/42/thumb HTTP/1.1"));
+        assert!(request
+            .to_lowercase()
+            .contains("x-plex-token: fixture-secret"));
+    }
+}
 #[tokio::test]
 async fn gimme_dry_run_discovery_idempotency_and_no_network() {
     let mut g = Gimme::new(
@@ -208,7 +298,8 @@ async fn bounded_metadata_rejects_content_length_and_chunked_overflow() {
         let worker = std::thread::spawn(move || {
             let (mut socket, _) = listener.accept().unwrap();
             let mut request = [0; 4096];
-            socket.read(&mut request).unwrap();
+            let bytes_read = socket.read(&mut request).unwrap();
+            assert!(bytes_read > 0, "client must send a nonempty request");
             if chunked {
                 socket.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n10\r\n0123456789abcdef\r\n0\r\n\r\n").unwrap();
             } else {

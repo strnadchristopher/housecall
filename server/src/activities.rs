@@ -241,6 +241,24 @@ async fn command(
     member(&tx, &p.user.id, &channel)?;
     let at = now().max(0) as u64;
     let mut session = load(&tx, &channel, at, active)?;
+    // Shared Plex controls require a connected call, even when the legacy roster falls back
+    // to channel membership. Keep that fallback for the other activity capabilities.
+    if s.voice.is_none()
+        && matches!(
+            input.command,
+            Command::Navigate { .. }
+                | Command::Select { .. }
+                | Command::Play {}
+                | Command::Pause {}
+                | Command::Seek { .. }
+        )
+        && session.snapshot(&p.user.id, at).map_err(domain)?.kind == Kind::Plex
+    {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "join voice before using Plex controls",
+        ));
+    }
     if s.dj.is_some() && matches!(input.command, Command::Enqueue { .. }) {
         return Err(ApiError(
             StatusCode::BAD_REQUEST,
@@ -396,8 +414,90 @@ mod tests {
         }
     }
     #[tokio::test]
-    async fn three_clients_share_persisted_activity_and_enforce_revision_and_host() {
+    async fn plex_shared_controls_without_voice_are_forbidden_and_do_not_mutate_state() {
         let state = state();
+        assert!(state.voice.is_none());
+        let path = "/api/channels/room/activity";
+        assert_eq!(
+            call(&state, Some('a'), "POST", path, json!({"kind":"plex"}))
+                .await
+                .0,
+            StatusCode::OK
+        );
+        // Seed valid playback through the domain so Play/Pause/Seek would otherwise succeed.
+        let stored = {
+            let db = state.db.lock().unwrap();
+            let mut session = load(&db, "room", now() as u64, None).unwrap();
+            session
+                .apply(
+                    "alice",
+                    0,
+                    Command::Select {
+                        media_id: "42".into(),
+                        duration_ms: 100_000,
+                    },
+                    now() as u64,
+                )
+                .unwrap();
+            let encoded = serde_json::to_string(&session).unwrap();
+            db.execute(
+                "UPDATE activities SET state=?1 WHERE channel_id='room'",
+                [&encoded],
+            )
+            .unwrap();
+            encoded
+        };
+        for user in ['a', 'b'] {
+            for command in [
+                json!({"type":"navigate","view":{"type":"library","id":"3"}}),
+                json!({"type":"select","media_id":"43","duration_ms":100000}),
+                json!({"type":"play"}),
+                json!({"type":"pause"}),
+                json!({"type":"seek","position_ms":5000}),
+            ] {
+                let (status, body) = call(
+                    &state,
+                    Some(user),
+                    "POST",
+                    &format!("{path}/commands"),
+                    json!({"expected_revision":1,"command":command}),
+                )
+                .await;
+                assert_eq!(status, StatusCode::FORBIDDEN, "{user}: {body}");
+            }
+        }
+        {
+            let db = state.db.lock().unwrap();
+            let after: String = db
+                .query_row(
+                    "SELECT state FROM activities WHERE channel_id='room'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(after, stored, "denials persist no state or revision change");
+            let events: i64 = db
+                .query_row(
+                    "SELECT count(*) FROM events WHERE kind='activity.updated'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(events, 3, "only the start was delivered to three members");
+        }
+        assert_eq!(
+            call(&state, Some('b'), "DELETE", path, json!(null)).await.0,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            call(&state, Some('a'), "DELETE", path, json!(null)).await.0,
+            StatusCode::OK
+        );
+    }
+    #[tokio::test]
+    async fn three_clients_share_persisted_activity_and_enforce_revision_and_host() {
+        let mut state = state();
+        let _voice = crate::dj::tests::VoiceFixture::start(&mut state).await;
         let path = "/api/channels/room/activity";
         assert_eq!(
             call(&state, Some('a'), "POST", path, json!({"kind":"plex"}))
@@ -414,13 +514,14 @@ mod tests {
         let command = format!("{path}/commands");
         let select = json!({"expected_revision":0,"command":{"type":"select","media_id":"42","duration_ms":100000}});
         assert_eq!(
-            call(&state, Some('b'), "POST", &command, select.clone())
+            call(&state, Some('d'), "POST", &command, select.clone())
                 .await
                 .0,
             StatusCode::FORBIDDEN
         );
+        // Any member of the call picks the film, not only the host.
         assert_eq!(
-            call(&state, Some('a'), "POST", &command, select.clone())
+            call(&state, Some('b'), "POST", &command, select.clone())
                 .await
                 .0,
             StatusCode::OK
@@ -459,6 +560,69 @@ mod tests {
             events, 9,
             "start, select, stop events each delivered to all three members"
         );
+    }
+    #[tokio::test]
+    async fn a_member_navigates_and_the_others_see_the_same_page() {
+        let mut state = state();
+        let _voice = crate::dj::tests::VoiceFixture::start(&mut state).await;
+        let path = "/api/channels/room/activity";
+        let command = format!("{path}/commands");
+        call(&state, Some('a'), "POST", path, json!({"kind":"plex"})).await;
+        let (status, snapshot) = call(&state, Some('a'), "GET", path, json!(null)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(snapshot["view"], Value::Null);
+        let navigate = json!({"expected_revision":0,"command":{"type":"navigate","view":{"type":"library","id":"3"}}});
+        assert_eq!(
+            call(&state, Some('d'), "POST", &command, navigate.clone())
+                .await
+                .0,
+            StatusCode::FORBIDDEN
+        );
+        let (status, moved) = call(&state, Some('b'), "POST", &command, navigate.clone()).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(moved["view"], json!({"type":"library","id":"3"}));
+        for user in ['a', 'c'] {
+            let (status, seen) = call(&state, Some(user), "GET", path, json!(null)).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(seen["view"], json!({"type":"library","id":"3"}));
+            assert_eq!(seen["revision"], 1);
+        }
+        // A stale page turn is refused, and so is anything that is not a Plex numeric id.
+        assert_eq!(
+            call(&state, Some('c'), "POST", &command, navigate).await.0,
+            StatusCode::CONFLICT
+        );
+        for view in [
+            json!({"type":"item","id":"../secret"}),
+            json!({"type":"item","id":"7","url":"http://evil.test"}),
+            json!({"type":"web","url":"http://evil.test"}),
+        ] {
+            let status = call(
+                &state,
+                Some('c'),
+                "POST",
+                &command,
+                json!({"expected_revision":1,"command":{"type":"navigate","view":view}}),
+            )
+            .await
+            .0;
+            assert!(
+                status == StatusCode::BAD_REQUEST || status == StatusCode::UNPROCESSABLE_ENTITY,
+                "{status}"
+            );
+        }
+        let (_, after) = call(&state, Some('a'), "GET", path, json!(null)).await;
+        assert_eq!(after["view"], json!({"type":"library","id":"3"}));
+        assert_eq!(after["revision"], 1);
+        let db = state.db.lock().unwrap();
+        let delivered: i64 = db
+            .query_row(
+                "SELECT count(*) FROM events WHERE kind='activity.updated' AND payload LIKE '%\"library\"%'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(delivered, 3, "the page turn reaches every member");
     }
     #[tokio::test]
     async fn removed_channel_member_loses_activity_access_and_gimme_is_dry_run() {

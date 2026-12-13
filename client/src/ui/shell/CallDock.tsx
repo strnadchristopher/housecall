@@ -3,7 +3,8 @@ import { useId } from "react";
 import { useCall, useChat } from "../../core/context";
 import { cardState, signalBars, signalTip } from "../../state/callQuality";
 import { copy } from "../copy";
-import { Button, IconButton, Presence } from "../kit";
+import { IconButton, Presence } from "../kit";
+import { FailedCallActions } from "../call/CallControls";
 import { useNav } from "./nav";
 
 /** Three bars and a tooltip with the measured round trip. Never an invented number. */
@@ -45,10 +46,11 @@ export function CallDock() {
           <small>{line}</small>
         </button>
         <div className="hc-callcard__ctl" role="toolbar" aria-label={copy.call.label}>
-          {state === "failed" && call.conversationId && <Button onClick={() => void call.join(call.conversationId!)}>{copy.call.tryAgain}</Button>}
-          <IconButton icon="mic" off={call.muted} active={call.muted} disabled={!canControlLocalAudio(call)} label={call.muted ? copy.call.unmute : copy.call.mute} onClick={() => call.setMuted(!call.muted)} />
-          <IconButton icon="headphones" off={call.deafened} active={call.deafened} disabled={!canControlLocalAudio(call)} label={call.deafened ? copy.call.undeafen : copy.call.deafen} onClick={() => call.setDeafened(!call.deafened)} />
-          <IconButton icon="leave" className="hc-ibtn--danger" label={copy.call.leave} onClick={() => void call.leave()} />
+          {call.phase === "failed" ? <FailedCallActions /> : <>
+            <IconButton icon="mic" off={call.muted} active={call.muted} disabled={!canControlLocalAudio(call)} label={call.muted ? copy.call.unmute : copy.call.mute} onClick={() => call.setMuted(!call.muted)} />
+            <IconButton icon="headphones" off={call.deafened} active={call.deafened} disabled={!canControlLocalAudio(call)} label={call.deafened ? copy.call.undeafen : copy.call.deafen} onClick={() => call.setDeafened(!call.deafened)} />
+            <IconButton icon="leave" className="hc-ibtn--danger" label={copy.call.leave} onClick={() => void call.leave()} />
+          </>}
         </div>
       </section>
     </Presence>
@@ -66,8 +68,10 @@ export function CallStrip() {
         <strong>{call.conversationName}</strong>
         <small>{line}</small>
       </button>
-      <IconButton icon="mic" off={call.muted} active={call.muted} disabled={!canControlLocalAudio(call)} label={call.muted ? copy.call.unmute : copy.call.mute} onClick={() => call.setMuted(!call.muted)} />
-      <IconButton icon="leave" className="hc-ibtn--danger" label={copy.call.leave} onClick={() => void call.leave()} />
+      {call.phase === "failed" ? <FailedCallActions /> : <>
+        <IconButton icon="mic" off={call.muted} active={call.muted} disabled={!canControlLocalAudio(call)} label={call.muted ? copy.call.unmute : copy.call.mute} onClick={() => call.setMuted(!call.muted)} />
+        <IconButton icon="leave" className="hc-ibtn--danger" label={copy.call.leave} onClick={() => void call.leave()} />
+      </>}
     </section>
   );
 }

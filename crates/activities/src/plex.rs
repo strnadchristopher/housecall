@@ -21,7 +21,19 @@ pub struct Item {
     pub kind: String,
     pub duration_ms: u64,
     pub subtitles: Vec<Subtitle>,
+    /// The item has a poster. The poster path itself never leaves the server.
+    #[serde(default)]
+    pub thumb: bool,
+    #[serde(default)]
+    pub year: Option<u16>,
 }
+/// A poster checked on the server: a known image type within the size limit.
+#[derive(Debug, Clone)]
+pub struct Thumb {
+    pub mime: &'static str,
+    pub bytes: Vec<u8>,
+}
+pub const MAX_THUMB: usize = 2 * 1024 * 1024;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Subtitle {
     pub id: String,
@@ -118,6 +130,59 @@ impl Plex {
         )
         .await?;
         parse_item(&json["MediaContainer"]["Metadata"][0])
+    }
+    /// The item's poster, read fully on the server. Redirects are off for every provider request, so a
+    /// redirecting PMS is an error; anything that is not a JPEG, PNG or WebP within `MAX_THUMB` is too.
+    pub async fn thumb(&self, id: &str) -> Result<Thumb> {
+        numeric(id)?;
+        let mut response = self
+            .get(&format!("/library/metadata/{id}/thumb"))?
+            .send()
+            .await
+            .map_err(|_| Error::Provider)?;
+        if !response.status().is_success()
+            || response
+                .content_length()
+                .is_some_and(|n| n > MAX_THUMB as u64)
+        {
+            return Err(Error::Provider);
+        }
+        let mime = match response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .map(|value| {
+                value
+                    .split(';')
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .to_ascii_lowercase()
+            })
+            .as_deref()
+        {
+            Some("image/jpeg") => "image/jpeg",
+            Some("image/png") => "image/png",
+            Some("image/webp") => "image/webp",
+            _ => return Err(Error::Provider),
+        };
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|_| Error::Provider)? {
+            if chunk.len() > MAX_THUMB.saturating_sub(bytes.len()) {
+                return Err(Error::Provider);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        // The declared type must match the bytes: never relay something else under an image label.
+        let matches = match mime {
+            "image/jpeg" => bytes.starts_with(&[0xff, 0xd8, 0xff]),
+            "image/png" => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+            _ => bytes.len() > 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP",
+        };
+        if !matches {
+            return Err(Error::Provider);
+        }
+        Ok(Thumb { mime, bytes })
     }
     /// Return upstream to an authorized media proxy. Never redirect clients to PMS.
     /// HLS manifests need same-origin URI rewriting and per-segment authorization by the caller.
@@ -222,6 +287,8 @@ fn parse_item(v: &serde_json::Value) -> Result<Item> {
         kind: v["type"].as_str().unwrap_or("").to_owned(),
         duration_ms: v["duration"].as_u64().unwrap_or(0),
         subtitles,
+        thumb: v["thumb"].as_str().is_some_and(|path| !path.is_empty()),
+        year: v["year"].as_u64().and_then(|year| u16::try_from(year).ok()),
     })
 }
 

@@ -65,24 +65,19 @@ test("three live voice peers browse and synchronously play real HLS from a synth
         timeout: 30000,
       });
     }
-    // Everyone opens the Gimme Chord (the film plays in its panel); the host starts Watch.
-    for (const context of contexts) {
-      const page = context.pages()[0];
-      await page.getByRole("tab", { name: "Apps", exact: true }).click();
-      await page.getByTestId("chords").getByRole("button", { name: /Gimme/ }).click();
-    }
     const host = contexts[0].pages()[0];
+    await host.getByTestId("app-picker-button").click();
+    await host.getByTestId("app-picker").getByRole("button", { name: /^Gimme/ }).click();
+    for (const context of contexts) await expect(context.pages()[0].locator('[data-tile-key="app:plex"]')).toBeVisible();
     const gimme = host.getByTestId("screen-gimme");
-    await gimme.getByRole("button", { name: "Start Watch", exact: true }).click();
-    await gimme.getByRole("button", { name: "Browse library", exact: true }).click();
     await gimme.getByRole("button", { name: "Fixture Movies", exact: true }).click();
     await expect(gimme).toContainText("Synthetic Plex fixture");
-    await gimme.getByRole("button", { name: "Watch Now", exact: true }).click();
+    await gimme.getByRole("button", { name: /Synthetic Plex fixture/ }).click();
+    await gimme.getByRole("button", { name: "Play", exact: true }).click();
     for (const context of contexts)
       await expect(context.pages()[0].getByTestId("plex-media")).toBeAttached({
         timeout: 30000,
       });
-    await gimme.getByRole("button", { name: "Play", exact: true }).click();
     for (const context of contexts)
       await expect
         .poll(

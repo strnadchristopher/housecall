@@ -1,12 +1,12 @@
 
 async function openShareQuality(page: import("@playwright/test").Page) {
-  await page.getByRole("button", { name: "Server settings", exact: true }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByTestId("screen-settings").getByRole("button", { name: "Audio and video", exact: true }).click();
   await page.getByTestId("screen-settings").getByRole("button", { name: "Share quality", exact: true }).click();
 }
-import { test, expect, type BrowserContext, type Page } from "@playwright/test";
+import { test, expect, type BrowserContext, type Locator, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
-import { fillSignIn, logInButton, openMenu } from "./helpers";
+import { fillSignIn, logInButton, openMenu, openSidebarTab } from "./helpers";
 const password = "correct horse battery staple";
 
 /** Joining is one click on the Lounge voice channel (a phone asks in a sheet first). */
@@ -61,6 +61,105 @@ async function loungeId(request: import("@playwright/test").APIRequestContext, h
   const list = await (await request.get("/api/channels", { headers })).json();
   return list.channels.find((channel: { name: string; kind: string }) => channel.kind === "voice" && channel.name === "Lounge").id;
 }
+
+test.describe("failed join", () => {
+
+  for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
+    test(`failed join shows retry and dismiss only at ${viewport.width}`, async ({ browser, request }) => {
+      let owner = await request.post("/api/setup", {
+        data: { setup_token: "test-setup-token-at-least-32-characters", username: "owner", password, device_name: "failed call fixture" },
+      });
+      if (owner.status() === 409) owner = await request.post("/api/login", { data: { username: "owner", password, device_name: "failed call fixture" } });
+      expect(owner.ok()).toBeTruthy();
+      const session = await owner.json();
+      const headers = { Authorization: `Bearer ${session.token}`, "X-Device-Key": session.device_key };
+      const me = await (await request.get("/api/me", { headers })).json();
+      expect(me.capabilities.voice).toBe(true);
+      const list = await (await request.get("/api/channels", { headers })).json();
+      const textChannel = list.channels.find((channel: { name: string }) => channel.name.toLowerCase() === "general");
+      expect(textChannel).toBeDefined();
+      const phone = viewport.width < 500;
+      const context = await browser.newContext({
+        permissions: ["camera", "microphone"], viewport,
+        ...(phone ? { hasTouch: true, isMobile: true } : {}),
+      });
+      const measurements: { surface: string; width: number; height: number }[] = [];
+      try {
+        const page = await context.newPage();
+        await page.goto("/");
+        await fillSignIn(page, "owner", password);
+        await logInButton(page).click();
+        await expect(page.getByTestId("screen-composer")).toBeVisible();
+        await expect(page.locator(".hc-header").getByRole("button", { name: "Sidebar", exact: true })).toBeVisible();
+        // The call server refuses the media join: the real UI path to a failed call.
+        await page.route("**/api/channels/*/voice/join", route => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "voice unavailable" }) }));
+        await openMenu(page);
+        await joinLounge(page);
+        const stage = page.getByTestId("call-stage");
+        await expect(stage).toHaveAttribute("data-phase", "failed", { timeout: 30000 });
+        // A failed join hands you back to the chat you came from; open the call to see its stage.
+        await page.getByRole("region", { name: "Current call" }).getByRole("button", { name: "Open Lounge", exact: true }).click();
+        await expect(stage).toHaveClass(/is-full/);
+
+        const noDeadControls = () => expect(page.getByRole("button", {
+          name: /^(Mute|Unmute|Deafen|Undeafen|Camera on|Camera off|Share screen|Stop sharing|Share quality|Leave)$/,
+        })).toHaveCount(0);
+        const actions = async (surface: Locator, name: string) => {
+          const retry = surface.getByRole("button", { name: "Try again", exact: true });
+          const dismiss = surface.getByRole("button", { name: "Dismiss", exact: true });
+          await expect(retry).toBeVisible();
+          await expect(dismiss).toBeVisible();
+          const box = await retry.boundingBox();
+          expect(box).not.toBeNull();
+          expect(box!.width).toBeLessThanOrEqual(160);
+          if (phone) {
+            expect(box!.width).toBeGreaterThanOrEqual(44);
+            expect(box!.height).toBeGreaterThanOrEqual(44);
+            const dismissBox = await dismiss.boundingBox();
+            expect(dismissBox!.width).toBeGreaterThanOrEqual(44);
+            expect(dismissBox!.height).toBeGreaterThanOrEqual(44);
+          }
+          measurements.push({ surface: name, width: box!.width, height: box!.height });
+        };
+        await actions(stage, "stage");
+        await noDeadControls();
+        await page.screenshot({ path: test.info().outputPath(`call-failed-${viewport.width}-stage.png`) });
+        // Retry performs another real join and returns to the same recoverable state.
+        const attempted = page.waitForRequest(req => req.method() === "POST" && /\/voice\/join$/.test(new URL(req.url()).pathname));
+        await stage.getByRole("button", { name: "Try again", exact: true }).click();
+        await attempted;
+        await expect(stage).toHaveAttribute("data-phase", "failed", { timeout: 30000 });
+
+        // Retry hands you back to the chat again; the persistent call surface there offers only recovery.
+        await expect(page.getByRole("heading", { name: textChannel.name, level: 1 })).toBeVisible();
+        if (phone) {
+          const strip = page.getByTestId("call-strip");
+          await expect(strip).toBeVisible();
+          await actions(strip, "strip");
+          await expect(strip.getByRole("button")).toHaveCount(4); // connection signal + open-call row + Try again + Dismiss
+          await noDeadControls();
+          await page.screenshot({ path: test.info().outputPath(`call-failed-${viewport.width}-strip.png`) });
+          await openMenu(page);
+        }
+        const dock = page.getByTestId("call-dock");
+        await expect(dock).toHaveAttribute("data-state", "failed");
+        await actions(dock, "dock");
+        await expect(dock.getByRole("toolbar").getByRole("button")).toHaveCount(2);
+        await noDeadControls();
+        await page.screenshot({ path: test.info().outputPath(`call-failed-${viewport.width}-dock.png`) });
+        await dock.getByRole("button", { name: "Dismiss", exact: true }).click();
+        await expect(page.getByTestId("call-bar").filter({ has: page.getByRole("button", { name: "Try again", exact: true }) })).toHaveCount(0);
+        await expect(page.getByTestId("call-stage")).toHaveCount(0);
+        await expect(page.getByTestId("call-dock")).toHaveCount(0);
+        await expect(page.getByTestId("call-strip")).toHaveCount(0);
+      } finally {
+        await writeFile(test.info().outputPath("failed-call-button-measurements.json"), JSON.stringify(measurements, null, 2));
+        await context.close();
+      }
+    });
+  }
+});
+
 test("three browsers exchange real fake-device audio/video through the Rust SFU", async ({
   browser,
   request,
@@ -150,6 +249,7 @@ test("three browsers exchange real fake-device audio/video through the Rust SFU"
       await expect(page.getByTestId("screen-composer")).toBeVisible({
         timeout: 30000,
       });
+      await expect(page.locator(".hc-header").getByRole("button", { name: "Sidebar", exact: true })).toBeVisible();
     }
     for (const context of contexts) {
       const page = context.pages()[0];
@@ -451,6 +551,7 @@ test("call stage owns center", async ({ browser, request }) => {
       await fillSignIn(page, username, password);
       await logInButton(page).click();
       await expect(page.getByTestId("screen-composer")).toBeVisible({ timeout: 30000 });
+      await expect(page.locator(".hc-header").getByRole("button", { name: "Sidebar", exact: true })).toBeVisible();
     }
     const [host, guest] = contexts.map(context => context.pages()[0]);
     for (const page of [host, guest]) {
@@ -506,13 +607,14 @@ test("call stage on a phone: stage is the screen, chat opens as the sheet", asyn
     await fillSignIn(page, "owner", password);
     await logInButton(page).click();
     await expect(page.getByTestId("screen-composer")).toBeVisible();
+    await expect(page.locator(".hc-header").getByRole("button", { name: "Sidebar", exact: true })).toBeVisible();
     await openMenu(page);
     const bar = page.getByTestId("call-bar");
     await joinLounge(page);
     await expect(bar).toHaveAttribute("data-phase", "live", { timeout: 30000 });
     await expect(page.locator(".hc-center [data-testid=call-stage]")).toBeVisible();
     await expect(page.locator(".hc-center [data-testid=screen-composer]")).toHaveCount(0);
-    await page.locator(".hc-center .hc-header").getByRole("button", { name: "Chat", exact: true }).click({ timeout: 15000 });
+    await openSidebarTab(page, "Chat");
     await expect(page.locator(".hc-right [data-testid=screen-composer]")).toBeVisible();
     await expect(page.getByRole("tab", { name: "Chat", exact: true })).toHaveAttribute("aria-selected", "true");
     await page.locator(".hc-right").getByRole("button", { name: "Close", exact: true }).click();
@@ -556,6 +658,7 @@ test("screen share presets, share audio as its own track, and a separate volume 
       await fillSignIn(page, username, password);
       await logInButton(page).click();
       await expect(page.getByTestId("screen-composer")).toBeVisible({ timeout: 30000 });
+      await expect(page.locator(".hc-header").getByRole("button", { name: "Sidebar", exact: true })).toBeVisible();
     }
     const [sharer, viewer] = contexts.map(context => context.pages()[0]);
     for (const page of [sharer, viewer]) {
@@ -748,6 +851,7 @@ test("video orientation is not negotiated on the publish leg, and the subscribe 
       await fillSignIn(page, username, password);
       await logInButton(page).click();
       await expect(page.getByTestId("screen-composer")).toBeVisible({ timeout: 30000 });
+      await expect(page.locator(".hc-header").getByRole("button", { name: "Sidebar", exact: true })).toBeVisible();
     }
     const [publisher, viewer] = contexts.map(context => context.pages()[0]);
     await joinLounge(publisher);
@@ -797,6 +901,7 @@ test("joins and shows a warning when a saved device is missing",async ({ browser
     await fillSignIn(page, "owner", password);
     await logInButton(page).click();
     await expect(page.getByTestId("screen-composer")).toBeVisible({ timeout: 30000 });
+    await expect(page.locator(".hc-header").getByRole("button", { name: "Sidebar", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     const settings = page.getByTestId("screen-settings");
     await settings.getByRole("button", { name: "Audio and video", exact: true }).click();

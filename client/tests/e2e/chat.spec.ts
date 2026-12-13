@@ -78,13 +78,13 @@ test("three private users: invitation, realtime mentions, unsend/retraction, edi
   await row(owner, "Edited message").getByRole("group", { name: "Emoji" }).getByRole("button", { name: "🎉", exact: true }).click();
   await expect(row(carol, "Edited message").getByRole("button", { name: "🎉 1" })).toBeVisible();
 
-  await owner.getByRole("button", { name: "Search", exact: true }).click();
+  await owner.getByRole("tab", { name: "Search", exact: true }).click();
   await owner.getByLabel("Search messages").fill("Edited");
   await owner.getByLabel("Search messages").press("Enter");
   await expect(owner.getByTestId("screen-search")).toContainText("Edited message");
-  await owner.getByRole("button", { name: "Pins", exact: true }).click();
+  await owner.getByRole("tab", { name: "Pinned", exact: true }).click();
   await expect(owner.getByTestId("screen-pins")).toContainText("Edited message");
-  await owner.getByRole("complementary").getByRole("button", { name: "Back", exact: true }).click();
+  await owner.getByRole("tab", { name: "People", exact: true }).click();
 
   // Nothing is configured in this fixture, so the Apps tab is empty.
   for (const page of [owner, bob, carol]) {

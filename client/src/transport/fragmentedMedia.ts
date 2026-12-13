@@ -4,6 +4,7 @@ type Fragment = { index: number; start: number; offset: string; end: string };
 type Window = { duration: number; init_end: string; fragments: Fragment[]; next: number | null };
 type Source = MediaSource & { streaming?: boolean };
 type SourceConstructor = typeof MediaSource;
+type FailureHandler = ((message: string) => void) | { failed(message: string, cause: unknown): void };
 const abortError = () => new DOMException("Playback stopped", "AbortError");
 
 function event(target: EventTarget, name: string, signal: AbortSignal, action?: () => void): Promise<void> {
@@ -40,7 +41,7 @@ function byteOffset(text: string): bigint {
  * its callbacks, network work and URL, including after replacement/account exit. */
 export class FragmentedMedia {
   private session?: StreamSession;
-  constructor(private media: HTMLMediaElement, private api: Api, private mime: (bytes: Uint8Array) => string | undefined, private error: (message: string) => void) {}
+  constructor(private media: HTMLMediaElement, private api: Api, private mime: (bytes: Uint8Array) => string | undefined, private error: FailureHandler) {}
   async load(path: string) {
     this.destroy();
     const session = new StreamSession(this.media, this.api, path, this.mime, this.error);
@@ -64,7 +65,7 @@ class StreamSession {
   private fetchingFrom = 0;
   private duration = 0;
   private remotePlayback?: boolean;
-  constructor(private media: HTMLMediaElement, private api: Api, private path: string, private mime: (bytes: Uint8Array) => string | undefined, private error: (message: string) => void) {}
+  constructor(private media: HTMLMediaElement, private api: Api, private path: string, private mime: (bytes: Uint8Array) => string | undefined, private error: FailureHandler) {}
   private get alive() { return !this.life.signal.aborted; }
   private failed = () => this.fail(new Error("This device could not decode the media"));
   private seeking = () => {
@@ -86,7 +87,9 @@ class StreamSession {
   private fail(error: unknown) {
     if (!this.alive) return;
     this.destroy();
-    this.error(error instanceof Error ? error.message : String(error));
+    const message = error instanceof Error ? error.message : String(error);
+    if (typeof this.error === "function") this.error(message);
+    else this.error.failed(message, error);
   }
   async start() {
     try {

@@ -3,14 +3,21 @@ import react from "@vitejs/plugin-react";
 import { copyFileSync, mkdirSync, readFileSync } from "node:fs";
 
 const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as { version: string };
-export default defineConfig(({ mode }) => ({
+export default defineConfig(({ mode, command }) => ({
   base: "/",
   build: { outDir: mode === "hosted" ? "dist-hosted" : "dist" },
   plugins: [react(), {
     name: 'hosted-account-runtime',
     transformIndexHtml(html) { return mode === 'hosted' ? html.replace('viewport-fit=cover', 'viewport-fit=cover, interactive-widget=resizes-content') : html; },
     resolveId(source, importer) {
-      if (source === './opaque.mjs' && importer?.endsWith('/portal/src/account-client.mjs')) return { id: '/opaque.mjs', external: true };
+      if (source !== './opaque.mjs' || !importer?.endsWith('/portal/src/account-client.mjs')) return;
+      if (command === 'build') return { id: '/opaque.mjs', external: true };
+      // The standalone client does not require a portal install. Never resolve the
+      // hosted runtime against the developer's filesystem root during Vite scans.
+      return mode === 'hosted' ? new URL('../portal/node_modules/@serenity-kit/opaque/esm/index.js', import.meta.url).pathname : '\0housecall:direct-only';
+    },
+    load(id) {
+      if (id === '\0housecall:direct-only') return `throw new Error('Hosted accounts require hosted mode');`;
     },
     closeBundle() {
       if (mode !== 'hosted') return;

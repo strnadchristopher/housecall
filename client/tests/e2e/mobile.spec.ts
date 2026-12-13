@@ -1,3 +1,4 @@
+import { openSettings } from "./helpers";
 import { test, expect, type Page } from "@playwright/test";
 import { setup, signIn } from "./helpers";
 
@@ -63,7 +64,7 @@ test("phone: opens in the chat; hamburger drawer; rows look tappable", async ({ 
   await expect(page.locator(".hc-left")).toBeHidden();
   await expect(page.getByTestId("screen-composer")).toBeVisible();
   // Settings, closed from its root, goes back to the chat, not to the drawer.
-  await page.getByRole("button", { name: "Server settings" }).click();
+  await openSettings(page);
   await page.getByTestId("screen-settings").getByRole("button", { name: "Back" }).click();
   await expect(page.getByTestId("screen-composer")).toBeVisible();
   await expect(page.locator(".hc-left")).toBeHidden();
@@ -98,7 +99,7 @@ test("phone: settings drill down like iOS; accent changes the app", async ({ bro
   const context = await browser.newContext(phone);
   const page = await context.newPage();
   await signInOwner(page);
-  await page.getByRole("button", { name: "Server settings" }).click();
+  await openSettings(page);
   const settings = page.getByTestId("screen-settings");
   await expect(settings).toHaveAttribute("data-depth", "root");
   for (const name of ["Profile", "Appearance", "Notifications", "Invites", "About"])

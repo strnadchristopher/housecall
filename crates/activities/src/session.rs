@@ -47,6 +47,14 @@ pub struct Lease {
     pub user_id: String,
     pub expires_at_ms: u64,
 }
+/// The page of the Plex browser everyone in the call is looking at. Ids are Plex numeric ids only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum View {
+    Home {},
+    Library { id: String },
+    Item { id: String },
+}
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Snapshot {
     pub kind: Kind,
@@ -59,6 +67,9 @@ pub struct Snapshot {
     pub skip_votes: BTreeSet<String>,
     pub controller: Option<Lease>,
     pub control_requests: VecDeque<String>,
+    /// Absent until someone navigates, and in state stored before shared navigation existed.
+    #[serde(default)]
+    pub view: Option<View>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -75,12 +86,17 @@ pub enum Command {
     Handoff { user_id: String },
     RenewControl {},
     ReleaseControl {},
+    Navigate { view: View },
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Session {
     state: Snapshot,
 }
 const LEASE_MS: u64 = 30_000;
+/// Plex rating keys and section ids are 1 to 20 ASCII digits.
+fn plex_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 20 && id.bytes().all(|c| c.is_ascii_digit())
+}
 const MAX_QUEUE: usize = 500;
 impl Session {
     pub fn new(kind: Kind, host: String, members: BTreeSet<String>, now_ms: u64) -> Result<Self> {
@@ -108,6 +124,7 @@ impl Session {
                 skip_votes: BTreeSet::new(),
                 controller: None,
                 control_requests: VecDeque::new(),
+                view: None,
             },
         })
     }
@@ -210,13 +227,8 @@ impl Session {
                 media_id,
                 duration_ms,
             } => {
-                self.host(actor)?;
-                if self.state.kind != Kind::Plex
-                    || media_id.is_empty()
-                    || !media_id.bytes().all(|c| c.is_ascii_digit())
-                    || media_id.len() > 20
-                    || duration_ms == 0
-                {
+                // Any member picks the film: everyone in the call has the Play button.
+                if self.state.kind != Kind::Plex || !plex_id(&media_id) || duration_ms == 0 {
                     return Err(Error::Invalid("Plex item"));
                 }
                 self.state.playback = Playback {
@@ -227,8 +239,21 @@ impl Session {
                     duration_ms,
                 };
             }
+            Navigate { view } => {
+                let valid = match &view {
+                    View::Home {} => true,
+                    View::Library { id } | View::Item { id } => plex_id(id),
+                };
+                if self.state.kind != Kind::Plex || !valid {
+                    return Err(Error::Invalid("Plex view"));
+                }
+                self.state.view = Some(view);
+            }
             Play {} | Pause {} | Seek { .. } => {
-                self.host(actor)?;
+                // A film is steered by anyone watching; the DJ booth stays with the host.
+                if self.state.kind != Kind::Plex {
+                    self.host(actor)?;
+                }
                 if self.state.kind == Kind::Vm || self.state.playback.media_id.is_none() {
                     return Err(Error::Invalid("no media"));
                 }

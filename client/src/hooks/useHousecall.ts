@@ -223,9 +223,11 @@ export function useHousecall() {
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
+      const started = performance.now();
+      let delay = 1000;
       try {
-        const result = await api.get<{ events: ServerEvent[]; cursor: number; now?: number }>(
-          `/api/events?after=${cursor.current}`,
+        const result = await api.get<{ events: ServerEvent[]; cursor: number; now?: number; wait?: boolean }>(
+          `/api/events?after=${cursor.current}&wait=true`,
           abort.signal,
         );
         if (stop || epoch !== generation.current) return;
@@ -267,7 +269,11 @@ export function useHousecall() {
             .filter((id) => id !== auth.user.id),
         );
         setOnline(true);
-        if (result.events.length) await refresh();
+        // These events carry their whole UI update; do not reload the channel,
+        // members, notifications, servers, messages and requests for a keystroke.
+        if (result.events.some(e => e.kind !== "typing" && e.kind !== "activity.updated" && e.kind !== "activity.stopped")) await refresh();
+        // Older servers ignore wait. Keep their old cadence; bound bursts on new ones.
+        if (result.wait) delay = Math.max(0, 250 - (performance.now() - started));
       } catch (e) {
         if (stop || epoch !== generation.current) return;
         if (e instanceof ApiError && e.status === 401) {
@@ -279,7 +285,7 @@ export function useHousecall() {
         }
         setOnline(false);
       }
-      if (!stop && epoch === generation.current) timer = setTimeout(poll, 1000);
+      if (!stop && epoch === generation.current) timer = setTimeout(poll, delay);
     };
     void poll();
     return () => {

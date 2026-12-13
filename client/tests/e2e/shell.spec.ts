@@ -1,3 +1,4 @@
+import { openSettings } from "./helpers";
 import { execFileSync } from "node:child_process";
 import { test, expect } from "@playwright/test";
 import { accept, invite, send, setup, signIn, password, setupToken } from "./helpers";
@@ -117,7 +118,7 @@ test("shell: picker, channel, call, composer, tabs, direct messages", async ({ p
 
   // Call elsewhere, on a phone: another conversation says where the call is and keeps mute and leave
   // in reach (the dock lives in the hidden list there). Joining here asks before leaving the call.
-  await page.getByRole("button", { name: "Server settings", exact: true }).click();
+  await openSettings(page);
   await page.getByTestId("screen-settings").getByRole("button", { name: "Channels", exact: true }).click();
   await page.getByLabel("Channel name", { exact: true }).fill("garden");
   await page.getByRole("button", { name: "Create channel", exact: true }).click();

@@ -371,13 +371,9 @@ async fn run_bounded(
 
 /// A redirect-free CDN downloader. The caller supplies only resolver output, never a client URL.
 /// DNS results are checked before being pinned into the HTTP client, preventing rebinding.
+#[derive(Default)]
 pub struct AudioDownloader {
     fixture: Option<Url>,
-}
-impl Default for AudioDownloader {
-    fn default() -> Self {
-        Self { fixture: None }
-    }
 }
 impl AudioDownloader {
     /// Explicit literal-loopback fixture override. Production configuration never selects this.

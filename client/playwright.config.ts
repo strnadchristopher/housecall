@@ -1,8 +1,14 @@
 import { defineConfig } from "@playwright/test";
+// Stable across worker restarts, unique across serial acceptance runs.
+process.env.HOUSECALL_APPS_RUN ??= Date.now().toString(36);
 export default defineConfig({
   testDir: "./tests/e2e",
   testMatch:
-    process.env.HOUSECALL_TEST_UIFIX === "1"
+    process.env.HOUSECALL_TEST_DELIVERY === "1"
+      ? "**/delivery.spec.ts"
+      : process.env.HOUSECALL_TEST_APPS === "1"
+      ? "**/apps.spec.ts"
+      : process.env.HOUSECALL_TEST_UIFIX === "1"
       ? "**/uifix.spec.ts"
       : process.env.HOUSECALL_TEST_PHASE4 === "1"
       ? "**/phase4.spec.ts"
@@ -50,7 +56,7 @@ export default defineConfig({
         ? "**/voice-load.spec.ts"
         : process.env.HOUSECALL_TEST_VOICE === "1"
           ? "**/voice.spec.ts"
-          : "**/chat.spec.ts",
+          : ["**/chat.spec.ts", "**/composer.spec.ts"],
   fullyParallel: false,
   workers: 1,
   timeout: 120000,

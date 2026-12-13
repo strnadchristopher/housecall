@@ -1,4 +1,7 @@
-use housecall_activities::{session::Track, Command, Error, Kind, Session};
+use housecall_activities::{
+    session::{Track, View},
+    Command, Error, Kind, Session,
+};
 use std::collections::BTreeSet;
 fn members() -> BTreeSet<String> {
     ["alice", "bob", "cara"]
@@ -64,7 +67,7 @@ fn three_client_watch_party_sync_pause_seek_and_reconnect() {
     );
 }
 #[test]
-fn membership_revision_and_host_permissions_are_transactional() {
+fn membership_and_revision_are_transactional_and_any_member_plays_plex() {
     let mut s = room(Kind::Plex);
     let before = serde_json::to_string(&s).unwrap();
     assert!(matches!(
@@ -73,7 +76,7 @@ fn membership_revision_and_host_permissions_are_transactional() {
     ));
     assert!(matches!(
         s.apply(
-            "bob",
+            "mallory",
             0,
             Command::Select {
                 media_id: "42".into(),
@@ -89,6 +92,122 @@ fn membership_revision_and_host_permissions_are_transactional() {
     ));
     assert!(s.snapshot("mallory", 1000).is_err());
     assert_eq!(before, serde_json::to_string(&s).unwrap());
+    // Everyone in the call has the Play button: a guest selects, plays, seeks and pauses.
+    s.apply(
+        "bob",
+        0,
+        Command::Select {
+            media_id: "42".into(),
+            duration_ms: 100_000,
+        },
+        1000,
+    )
+    .unwrap();
+    s.apply("cara", 1, Command::Play {}, 1000).unwrap();
+    s.apply(
+        "bob",
+        2,
+        Command::Seek {
+            position_ms: 30_000,
+        },
+        1100,
+    )
+    .unwrap();
+    let paused = s.apply("cara", 3, Command::Pause {}, 1200).unwrap();
+    assert_eq!(paused.playback.position_ms, 30_100);
+    assert!(!paused.playback.playing);
+}
+#[test]
+fn dj_transport_controls_stay_with_the_host() {
+    let mut s = room(Kind::Dj);
+    s.apply(
+        "bob",
+        0,
+        Command::Enqueue {
+            track: track("one"),
+        },
+        1000,
+    )
+    .unwrap();
+    assert!(matches!(
+        s.apply("bob", 1, Command::Pause {}, 1001),
+        Err(Error::Forbidden)
+    ));
+    s.apply("alice", 1, Command::Pause {}, 1001).unwrap();
+}
+#[test]
+fn any_member_navigates_and_everyone_sees_the_same_view() {
+    let mut s = room(Kind::Plex);
+    assert_eq!(s.snapshot("alice", 1000).unwrap().view, None);
+    let snap = s
+        .apply(
+            "bob",
+            0,
+            Command::Navigate {
+                view: View::Library { id: "3".into() },
+            },
+            1010,
+        )
+        .unwrap();
+    assert_eq!(snap.view, Some(View::Library { id: "3".into() }));
+    assert_eq!(snap.revision, 1);
+    assert_eq!(s.snapshot("cara", 1010).unwrap().view, snap.view);
+    assert!(matches!(
+        s.apply(
+            "outsider",
+            snap.revision,
+            Command::Navigate {
+                view: View::Home {}
+            },
+            1020
+        ),
+        Err(Error::Forbidden)
+    ));
+    assert!(matches!(
+        s.apply(
+            "bob",
+            0,
+            Command::Navigate {
+                view: View::Home {}
+            },
+            1030
+        ),
+        Err(Error::Conflict)
+    ));
+    for bad in ["", "abc", "1/../2", "123456789012345678901"] {
+        assert!(matches!(
+            s.apply(
+                "bob",
+                1,
+                Command::Navigate {
+                    view: View::Item { id: bad.into() }
+                },
+                1040
+            ),
+            Err(Error::Invalid(_))
+        ));
+    }
+    assert_eq!(s.snapshot("alice", 1040).unwrap().view, snap.view);
+    // The view survives persistence, and state stored before views existed still loads.
+    let stored = serde_json::to_string(&s).unwrap();
+    let restored: Session = serde_json::from_str(&stored).unwrap();
+    assert_eq!(restored.snapshot("alice", 1040).unwrap().view, snap.view);
+    let mut legacy: serde_json::Value = serde_json::from_str(&stored).unwrap();
+    legacy["state"].as_object_mut().unwrap().remove("view");
+    let old: Session = serde_json::from_value(legacy).unwrap();
+    assert_eq!(old.snapshot("alice", 1040).unwrap().view, None);
+    for kind in [Kind::Dj, Kind::Vm] {
+        assert!(room(kind)
+            .apply(
+                "alice",
+                0,
+                Command::Navigate {
+                    view: View::Home {}
+                },
+                1000
+            )
+            .is_err());
+    }
 }
 #[test]
 fn dj_queue_majority_vote_deduplication_ownership_and_timer() {
@@ -192,6 +311,17 @@ fn malformed_protocol_fields_are_rejected() {
     assert!(serde_json::from_str::<Command>(r#"{"type":"play","admin":true}"#).is_err());
     assert!(serde_json::from_str::<Command>(r#"{"type":"seek","position_ms":-1}"#).is_err());
     assert!(serde_json::from_str::<Command>(r#"{"type":"handoff","user_id":null}"#).is_err());
+    assert!(serde_json::from_str::<Command>(
+        r#"{"type":"navigate","view":{"type":"library","id":"3"}}"#
+    )
+    .is_ok());
+    assert!(serde_json::from_str::<Command>(
+        r#"{"type":"navigate","view":{"type":"library","id":"3","url":"http://x"}}"#
+    )
+    .is_err());
+    assert!(
+        serde_json::from_str::<Command>(r#"{"type":"navigate","view":{"type":"web"}}"#).is_err()
+    );
 }
 proptest::proptest! {
     #[test]

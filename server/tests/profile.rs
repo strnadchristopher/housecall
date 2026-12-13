@@ -113,6 +113,67 @@ async fn fixture() -> (Router, AppState, Value, Value) {
     (api, state, owner, alice)
 }
 
+#[tokio::test]
+async fn waiting_events_wake_on_commit_and_recheck_the_session() {
+    let (api, state, owner, alice) = fixture().await;
+    let initial = call(&api, "GET", "/api/events", &owner, Value::Null)
+        .await
+        .json();
+    let path = format!("/api/events?after={}&wait=true", initial["cursor"]);
+    let mut waiting = Box::pin(call(&api, "GET", &path, &owner, Value::Null));
+    // Drive the handler to its first suspension before making the write.
+    tokio::select! {
+        biased;
+        _ = &mut waiting => panic!("empty wait returned immediately"),
+        _ = tokio::task::yield_now() => {}
+    }
+    let changed = call(
+        &api,
+        "PATCH",
+        "/api/me",
+        &alice,
+        json!({"display_name":"Ali"}),
+    )
+    .await;
+    assert!(changed.status.is_success());
+    let result = tokio::time::timeout(std::time::Duration::from_secs(1), waiting)
+        .await
+        .unwrap()
+        .json();
+    assert_eq!(result["wait"], true);
+    assert!(result["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["kind"] == "member.updated"));
+    let path = format!("/api/events?after={}&wait=true", result["cursor"]);
+    let mut waiting = Box::pin(call(&api, "GET", &path, &owner, Value::Null));
+    tokio::select! {
+        biased;
+        _ = &mut waiting => panic!("empty wait returned immediately"),
+        _ = tokio::task::yield_now() => {}
+    }
+    state
+        .db
+        .lock()
+        .unwrap()
+        .execute(
+            "DELETE FROM sessions WHERE user_id=?",
+            [owner["user"]["id"].as_str().unwrap()],
+        )
+        .unwrap();
+    let changed = call(
+        &api,
+        "PATCH",
+        "/api/me",
+        &alice,
+        json!({"display_name":"Alice"}),
+    )
+    .await;
+    assert!(changed.status.is_success());
+    assert_eq!(waiting.await.status, StatusCode::UNAUTHORIZED);
+}
+
 #[test]
 fn migration_is_idempotent() {
     let state = AppState::new(":memory:", SETUP).unwrap();

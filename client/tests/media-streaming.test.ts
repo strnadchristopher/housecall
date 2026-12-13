@@ -74,7 +74,7 @@ function index(query: string) {
   const until = Math.min(60, first + 8);
   return { duration: 120, init_end: "20", fragments: Array.from({ length: until - first }, (_, n) => ({ index: first + n, start: (first + n) * 2, offset: String(100 + (first + n) * 2), end: String(102 + (first + n) * 2) })), next: until < 60 ? until : null };
 }
-function fixture(kind: "upload" | "dj" = "upload") {
+function fixture(kind: "upload" | "dj" = "upload", needsGesture?: (required: boolean) => void) {
   const media = new Media(); Source.media = media;
   const api = new Api("https://fixture.invalid"); api.authenticate({ token: "fixture-token", device_key: "fixture-device" });
   const snapshot: ActivitySnapshot = { kind: "dj", revision: 1, server_time_ms: Date.now(), host: "host", members: [], queue: [], skip_votes: [], controller: null, control_requests: [], playback: { media_id: "track", position_ms: 0, duration_ms: 120000, anchored_at_ms: Date.now(), playing: true } };
@@ -89,7 +89,7 @@ function fixture(kind: "upload" | "dj" = "upload") {
   });
   vi.stubGlobal("fetch", fetcher);
   const error = vi.fn();
-  const player = kind === "upload" ? new UploadedVideo(media as unknown as HTMLVideoElement, api, error) : new DjPlayer(media as unknown as HTMLAudioElement, api, error);
+  const player = kind === "upload" ? new UploadedVideo(media as unknown as HTMLVideoElement, api, error) : new DjPlayer(media as unknown as HTMLAudioElement, api, error, needsGesture);
   disposables.push(player);
   const load = () => kind === "upload" ? (player as UploadedVideo).load("/api/media-jobs/video/video") : (player as DjPlayer).load("/api/channels/room/dj/audio/track", "room");
   return { media, api, get, requests, fetcher, player, error, load, snapshot };
@@ -261,4 +261,106 @@ it("reports a legacy Ogg decoder failure once and clears playback and late handl
   expect(f.error).toHaveBeenCalledWith("DJ audio cannot be decoded on this device");
   expect(f.media.src).toBe(""); expect(URL.revokeObjectURL).toHaveBeenCalledOnce();
   f.media.dispatchEvent(new Event("error")); expect(f.error).toHaveBeenCalledOnce();
+});
+
+const replacement = (snapshot: ActivitySnapshot): ActivitySnapshot => ({
+  ...snapshot, revision: snapshot.revision + 1,
+  playback: { ...snapshot.playback, media_id: "next-track" },
+});
+
+it("classifies an old DJ range 404 against authorized replacement state before the adapter loads again", async () => {
+  const f = fixture("dj"); await f.load();
+  await vi.waitFor(() => expect(Source.instances[0].buffer.appended).toContain(15));
+  const authority = deferred<ActivitySnapshot>();
+  f.get.mockImplementation(async path => path.includes("/seek?") ? index(path) : authority.promise as never);
+  f.fetcher.mockImplementationOnce(async () => new Response(null, { status: 404 }));
+  f.media.currentTime = 90;
+  await vi.waitFor(() => expect(f.get.mock.calls.filter(([path]) => path.endsWith("/activity"))).toHaveLength(2));
+  expect(f.error).not.toHaveBeenCalled();
+  const next = replacement(f.snapshot);
+  authority.resolve(next);
+  await vi.waitFor(() => expect(f.get.mock.calls.at(-1)?.[1]?.aborted).toBe(true));
+  expect(f.media.src).toBe(""); expect(f.error).not.toHaveBeenCalled();
+  f.get.mockImplementation(async path => path.includes("/seek?") ? index(path) : next as never);
+  await (f.player as DjPlayer).load("/api/channels/room/dj/audio/next-track", "room");
+  await vi.waitFor(() => expect(Source.instances[1].buffer.appended).toContain(15));
+  expect(f.media.paused).toBe(false); expect(f.error).not.toHaveBeenCalled();
+});
+
+it("retires DJ requests on authoritative replacement even before metadata is ready", async () => {
+  const f = fixture("dj"); const range = deferred<Response>();
+  f.fetcher.mockImplementationOnce(() => range.promise);
+  const loading = f.load();
+  await vi.waitFor(() => expect(f.fetcher).toHaveBeenCalledOnce());
+  const signal = f.fetcher.mock.calls[0][0].signal;
+  (f.player as DjPlayer).update(replacement(f.snapshot));
+  expect(signal.aborted).toBe(true);
+  expect(f.get.mock.calls.find(([path]) => path.endsWith("/activity"))?.[1]?.aborted).toBe(true);
+  const cancel = vi.fn();
+  range.resolve(new Response(new ReadableStream({ cancel }), { status: 404 }));
+  await loading;
+  expect(cancel).toHaveBeenCalledOnce(); expect(f.error).not.toHaveBeenCalled(); expect(f.media.src).toBe("");
+});
+
+it.each([404, 401, 403])("reports a current DJ range %i without treating it as retirement", async status => {
+  const f = fixture("dj"); await f.load();
+  await vi.waitFor(() => expect(Source.instances[0].buffer.appended).toContain(15));
+  f.fetcher.mockImplementationOnce(async () => new Response(null, { status }));
+  f.media.currentTime = 90;
+  await vi.waitFor(() => expect(f.error).toHaveBeenCalledWith(`Media range unavailable (${status})`));
+  expect(f.error).toHaveBeenCalledOnce(); expect(f.media.src).toBe("");
+  expect(f.get.mock.calls.filter(([path]) => path.endsWith("/activity"))).toHaveLength(status === 404 ? 2 : 1);
+});
+
+it.each([new ApiError(403, "activity forbidden"), new ApiError(404, "activity missing"), new Error("clock unavailable")])("reports missing classification authority: $message", async reason => {
+  const f = fixture("dj"); await f.load();
+  await vi.waitFor(() => expect(Source.instances[0].buffer.appended).toContain(15));
+  f.get.mockImplementation(async path => { if (path.includes("/seek?")) return index(path) as never; throw reason; });
+  f.fetcher.mockImplementationOnce(async () => new Response(null, { status: 404 }));
+  f.media.currentTime = 90;
+  await vi.waitFor(() => expect(f.error).toHaveBeenCalledWith(reason.message));
+  expect(f.error).toHaveBeenCalledOnce(); expect(f.media.src).toBe("");
+});
+
+it.each(["replacement", "authorization failure"])("ignores a stale DJ 404 classification %s after a newer load", async outcome => {
+  const f = fixture("dj"); await f.load();
+  await vi.waitFor(() => expect(Source.instances[0].buffer.appended).toContain(15));
+  const authority = deferred<ActivitySnapshot>();
+  f.get.mockImplementation(async path => path.includes("/seek?") ? index(path) : authority.promise as never);
+  f.fetcher.mockImplementationOnce(async () => new Response(null, { status: 404 }));
+  f.media.currentTime = 90;
+  await vi.waitFor(() => expect(f.get.mock.calls.filter(([path]) => path.endsWith("/activity"))).toHaveLength(2));
+  const next = replacement(f.snapshot);
+  f.get.mockImplementation(async path => path.includes("/seek?") ? index(path) : next as never);
+  await (f.player as DjPlayer).load("/api/channels/room/dj/audio/next-track", "room");
+  await vi.waitFor(() => expect(Source.instances[1].buffer.appended).toContain(15));
+  const src = f.media.src, loads = f.media.load.mock.calls.length;
+  if (outcome === "replacement") authority.resolve({ ...next, revision: next.revision + 1, playback: { ...next.playback, media_id: "third-track" } });
+  else authority.reject(new ApiError(401, "old session revoked"));
+  // Drain the captured classification continuation, including its catch path.
+  await authority.promise.catch(() => {}); await Promise.resolve(); await Promise.resolve();
+  expect(f.media.src).toBe(src); expect(f.media.load).toHaveBeenCalledTimes(loads);
+  expect(f.media.paused).toBe(false); expect(f.error).not.toHaveBeenCalled();
+});
+
+
+it("holds DJ automatic play after rejection until local playback really starts", async () => {
+  const needsGesture = vi.fn();
+  const f = fixture("dj", needsGesture);
+  f.media.play.mockRejectedValue(new DOMException("Gesture required", "NotAllowedError"));
+  await f.load();
+  await vi.waitFor(() => expect(needsGesture).toHaveBeenLastCalledWith(true));
+  const attempts = f.media.play.mock.calls.length;
+  (f.player as DjPlayer).update({ ...f.snapshot, revision: 2 });
+  expect(f.media.play).toHaveBeenCalledTimes(attempts);
+  expect(f.error).not.toHaveBeenCalled();
+  await f.media.play().catch(() => {});
+  expect(needsGesture).toHaveBeenLastCalledWith(true);
+  f.media.play.mockImplementation(async () => { f.media.paused = false; f.media.dispatchEvent(new Event("playing")); });
+  await f.media.play();
+  expect(needsGesture).toHaveBeenLastCalledWith(false);
+  f.player.destroy();
+  const notifications = needsGesture.mock.calls.length;
+  f.media.dispatchEvent(new Event("playing"));
+  expect(needsGesture).toHaveBeenCalledTimes(notifications);
 });

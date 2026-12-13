@@ -1,3 +1,4 @@
+import { openSettings } from "./helpers";
 import { test, expect, type Page } from "@playwright/test";
 import { signIn } from "./helpers";
 import { mkdir } from 'node:fs/promises';
@@ -106,7 +107,7 @@ test("voice channels are their own group; one click joins, everyone sees who is 
   await expect(ownerPage.getByRole("button", { name: "Open Game night", exact: true })).toBeVisible();
 
   // Settings, About shows both versions (A7).
-  await ownerPage.getByRole("button", { name: "Server settings", exact: true }).click();
+  await openSettings(ownerPage);
   await ownerPage.getByTestId("screen-settings").getByRole("button", { name: "About", exact: true }).click();
   await expect(ownerPage.getByTestId("client-version")).toHaveText(/^\d+\.\d+\.\d+/);
   await expect(ownerPage.getByTestId("server-version")).toHaveText(/^\d+\.\d+\.\d+/);

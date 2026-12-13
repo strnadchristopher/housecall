@@ -281,10 +281,8 @@ import { sideTabs, isStaged } from "../src/ui/shell/nav";
 import { isSpeaking, SPEAKING_LEVEL } from "../src/core/call";
 describe("call stage navigation", () => {
   it("shows Chat in the right column only while the stage owns the center", () => {
-    expect(sideTabs(true, true)).toEqual(["chat", "people", "chords"]);
-    expect(sideTabs(true, false)).toEqual(["chat", "people"]);
-    expect(sideTabs(false, true)).toEqual(["people", "chords"]);
-    expect(sideTabs(false, false)).toEqual(["people"]);
+    expect(sideTabs(true)).toEqual(["chat", "people", "pins", "search"]);
+    expect(sideTabs(false)).toEqual(["people", "pins", "search"]);
   });
   it("stages the call only for its own conversation, in a live, connecting or failed call, outside Settings", () => {
     const live = { phase: "live", conversationId: "a" };

@@ -1,3 +1,4 @@
+import { openSettings } from "./helpers";
 import { execFileSync } from "node:child_process";
 import { test, expect } from "@playwright/test";
 import { accept, invite, setup } from "./helpers";
@@ -40,7 +41,7 @@ test("setup: create server dialog, Settings integrations, non-owner", async ({ b
   await owner.keyboard.press("Escape");
 
   // Settings: every card, and Check again asks the server again.
-  await owner.getByRole("button", { name: "Server settings", exact: true }).click();
+  await openSettings(owner);
   await owner.getByTestId("screen-settings").getByRole("button", { name: "Apps", exact: true }).click();
   const panel = owner.getByTestId("integration-setup");
   for (const id of CARDS) await expect(panel.getByTestId(`integration-${id}`)).toBeVisible();
@@ -61,7 +62,7 @@ test("setup: create server dialog, Settings integrations, non-owner", async ({ b
   let asked = 0;
   member.on("request", request => { if (request.url().endsWith("/api/setup/status")) asked++; });
   await accept(member, link, "alice");
-  await member.getByRole("button", { name: "Server settings", exact: true }).click();
+  await openSettings(member);
   await member.getByTestId("screen-settings").getByRole("button", { name: "Apps", exact: true }).click();
   await expect(member.getByTestId("setup-ask-owner")).toHaveText("Ask the server owner to set this up.");
   expect(asked).toBe(0);

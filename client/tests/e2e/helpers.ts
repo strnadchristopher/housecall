@@ -52,9 +52,15 @@ export async function signIn(page: Page, name: string, secret = password) {
   await expect(page.getByTestId("screen-composer")).toBeVisible();
 }
 
-/** Owner creates an invite from Server settings (Invites) and returns the copyable link. */
+export async function openSettings(page: Page) {
+  await openMenu(page);
+  await page.locator(".hc-left").getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page.getByTestId("screen-settings")).toBeVisible();
+}
+
+/** Owner creates an invite from Settings (Invites) and returns the copyable link. */
 export async function invite(page: Page): Promise<string> {
-  await page.getByRole("button", { name: "Server settings", exact: true }).click();
+  await openSettings(page);
   const settings = page.getByTestId("screen-settings");
   // Phones open the settings root; wide screens open a section beside the list.
   if (!(await settings.getByTestId("screen-invites").isVisible())) await settings.getByRole("button", { name: "Invites", exact: true }).click();
@@ -87,6 +93,14 @@ export async function openMenu(page: Page) {
     await menu.click();
     await expect(page.locator(".hc-shell")).toHaveAttribute("data-screen", "list");
   }
+}
+
+/** The header has one sidebar toggle; panels are selected by their accessible tabs. */
+export async function openSidebarTab(page: Page, name: "Chat" | "People" | "Pinned" | "Search") {
+  const tab = page.locator(".hc-right").getByRole("tab", { name, exact: true });
+  if (!(await tab.isVisible())) await page.locator(".hc-header").getByRole("button", { name: "Sidebar", exact: true }).click();
+  await tab.click();
+  await expect(tab).toHaveAttribute("aria-selected", "true");
 }
 
 export async function send(page: Page, body: string) {

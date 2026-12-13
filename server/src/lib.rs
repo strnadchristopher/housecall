@@ -96,6 +96,7 @@ pub(crate) fn hash(v: &str) -> String {
 #[derive(Clone)]
 pub struct AppState {
     pub db: Arc<Mutex<Connection>>,
+    event_wake: Arc<tokio::sync::Notify>,
     setup_hash: Option<String>,
     limits: Arc<Mutex<HashMap<String, (i64, u32)>>>,
     pub public_auth_limit: u32,
@@ -219,7 +220,7 @@ impl AppState {
         database: &str,
         setup_token: Option<&str>,
     ) -> Result<Self, rusqlite::Error> {
-        let db = Connection::open(database)?;
+        let mut db = Connection::open(database)?;
         db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
  CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,username TEXT UNIQUE NOT NULL,password TEXT NOT NULL,is_owner INTEGER NOT NULL DEFAULT 0);
  CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),token_hash TEXT UNIQUE NOT NULL,device_hash TEXT NOT NULL,device_name TEXT NOT NULL,created_at INTEGER NOT NULL,expires_at INTEGER NOT NULL);
@@ -246,7 +247,17 @@ impl AppState {
         gimme::init(&db)?;
         dj::init(&db)?;
         push::init(&db)?;
+        // Every event writer uses this connection. The hook is only a hint: it can
+        // fire before commit or rollback. Readers recheck under the same DB lock.
+        let event_wake = Arc::new(tokio::sync::Notify::new());
+        let wake = event_wake.clone();
+        db.update_hook(Some(move |action, _: &str, table: &str, _: i64| {
+            if action == rusqlite::hooks::Action::SQLITE_INSERT && table == "events" {
+                wake.notify_waiters();
+            }
+        }))?;
         Ok(Self {
+            event_wake,
             db: Arc::new(Mutex::new(db)),
             setup_hash: setup_token.map(hash),
             limits: Default::default(),
@@ -1570,6 +1581,8 @@ async fn notifications(
 struct EventQuery {
     #[serde(default)]
     after: i64,
+    #[serde(default)]
+    wait: bool,
 }
 async fn events(
     State(s): State<AppState>,
@@ -1579,16 +1592,37 @@ async fn events(
     if v.after < 0 {
         return Err(bad("invalid cursor"));
     }
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        // Subscribe before reading, so a write between the query and await is not lost.
+        let wake = s.event_wake.notified();
+        let rows = event_rows(&s, &p, v.after)?;
+        if !v.wait || !rows.is_empty() || tokio::time::Instant::now() >= deadline {
+            let cursor = rows
+                .last()
+                .and_then(|row| row["id"].as_i64())
+                .unwrap_or(v.after);
+            return Ok(Json(
+                json!({"events":rows,"cursor":cursor,"now":now(),"wait":v.wait}),
+            ));
+        }
+        // Unrelated writes must not yield an empty response or reset the deadline.
+        let _ = tokio::time::timeout_at(deadline, wake).await;
+    }
+}
+
+fn event_rows(s: &AppState, p: &Principal, after: i64) -> Result<Vec<Value>, ApiError> {
     let db = s.db.lock().unwrap();
+    if !db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id=? AND u.id=? AND s.expires_at>? AND u.disabled=0)",
+        params![p.session_id, p.user.id, now()],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Err(unauthorized());
+    }
     let mut q=db.prepare("SELECT id,kind,channel_id,payload,created_at FROM events WHERE user_id=? AND id>? AND (channel_id IS NULL OR EXISTS(SELECT 1 FROM members WHERE members.channel_id=events.channel_id AND members.user_id=events.user_id)) ORDER BY id LIMIT 500")?;
-    let rows=q.query_map(params![p.user.id,v.after],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"kind":r.get::<_,String>(1)?,"channel_id":r.get::<_,Option<String>>(2)?,"payload":serde_json::from_str::<Value>(&r.get::<_,String>(3)?).unwrap_or(Value::Null),"created_at":r.get::<_,i64>(4)?})))?.collect::<Result<Vec<_>,_>>()?;
-    let cursor = rows
-        .last()
-        .and_then(|v| v["id"].as_i64())
-        .unwrap_or(v.after);
-    // `now` lets a client tell a fresh event (a ringing call) from one replayed after sign-in
-    // without trusting its own clock.
-    Ok(Json(json!({"events":rows,"cursor":cursor,"now":now()})))
+    let rows=q.query_map(params![p.user.id,after],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"kind":r.get::<_,String>(1)?,"channel_id":r.get::<_,Option<String>>(2)?,"payload":serde_json::from_str::<Value>(&r.get::<_,String>(3)?).unwrap_or(Value::Null),"created_at":r.get::<_,i64>(4)?})))?.collect::<Result<Vec<_>,_>>()?;
+    Ok(rows)
 }
 #[derive(Deserialize)]
 struct Report {

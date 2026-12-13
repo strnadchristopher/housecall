@@ -31,7 +31,7 @@ All timestamps are epoch milliseconds and JSON fields snake_case. Except health/
 - `POST /api/channels/:id/read`: `{message_id}` → `{ok:true}`.
 - `POST /api/channels/:id/typing`: `{active}` → `{ok:true}`; event expires after 6 seconds.
 - `GET /api/notifications`: `{notifications:[{id,message_id,channel_id,created_at}]}`.
-- `GET /api/events?after=<integer>`: `{events:[{id,kind,channel_id,payload,created_at}],cursor}`. Private per-user durable events, up to 500. Events contain IDs (never message bodies); fetch current authorized data after notification.
+- `GET /api/events?after=<integer>`: `{events:[{id,kind,channel_id,payload,created_at}],cursor}`. Private per-user durable events, up to 500. Optional `&wait=true` holds an empty read for up to two seconds and returns `wait:true` on supporting servers. Reuse the cursor on empty responses; keep polling at the original cadence when the flag is absent. Events contain IDs (never message bodies); fetch current authorized data after notification.
 - `POST /api/reports`: `{kind:"bug"|"feature",body,logs:null,logs_consent:false,screenshot_id:null,screenshot_consent:false}` → `{id}`. Logs and screenshots require separate consent; screenshots reference owned, scanned uploads.
 - `GET /api/reports`: owner → `{reports:[...]}`. `PATCH /api/reports/:id`: owner `{status:"open"|"resolved"}` → `{ok:true}`.
 

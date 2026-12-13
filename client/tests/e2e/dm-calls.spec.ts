@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { signIn } from "./helpers";
+import { signIn, openSidebarTab } from "./helpers";
 
 const password = "synthetic call password 123";
 const setupToken = "test-setup-token-at-least-32-characters";
@@ -8,7 +8,7 @@ const headers = (s: { token: string; device_key: string }) => ({ Authorization: 
 const stage = (page: Page) => page.getByTestId("call-stage");
 const toast = (page: Page) => page.getByTestId("incoming-call");
 async function callPerson(page: Page, name: string) {
-  await page.locator(".hc-center .hc-header").getByRole("button", { name: "People", exact: true }).click();
+  await openSidebarTab(page, "People");
   await page.getByTestId("people").getByRole("button", { name, exact: true }).click();
   await page.getByTestId("person-card").getByRole("button", { name: "Call", exact: true }).click();
 }
@@ -101,7 +101,7 @@ test("a 1:1 call rings the other person, who answers, declines, or loses the rin
   await ownerPage.getByRole("button", { name: "Open dc_bob", exact: true }).click();
   const headerCall = ownerPage.locator("header.hc-header").getByRole("button", { name: "Call dc_bob", exact: true });
   await expect(headerCall).toBeVisible();
-  await ownerPage.locator(".hc-center .hc-header").getByRole("button", { name: "People", exact: true }).click();
+  await openSidebarTab(ownerPage, "People");
   await ownerPage.getByTestId("people").getByRole("button", { name: "dc_bob", exact: true }).click();
   const card = ownerPage.getByTestId("person-card");
   await expect(card.getByRole("button", { name: "Call", exact: true })).toBeVisible();

@@ -15,6 +15,7 @@ export interface ActivitySnapshot {
   skip_votes: string[];
   controller: { user_id: string; expires_at_ms: number } | null;
   control_requests: string[];
+  view?: { type: "home" } | { type: "library"; id: string } | { type: "item"; id: string } | null;
 }
 export function acceptActivity(
   previous: ActivitySnapshot | undefined,

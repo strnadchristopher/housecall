@@ -1,9 +1,10 @@
+import { openSettings } from "./helpers";
 import { test, expect, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { b64u, publicIdentityKey } from "../../src/crypto/identity";
 import { sealBackup } from "../../src/crypto/backup";
-import { signIn, fillSignIn, logInButton, openMenu, send, row } from "./helpers";
+import { signIn, fillSignIn, logInButton, openMenu, openSidebarTab, send, row } from "./helpers";
 import { tapAwayFromMessageTray } from "./messageTray";
 import { watchVoice, captureVoiceTrace, installPhase4PcProbe } from "./phase4Diagnostics";
 
@@ -223,7 +224,9 @@ test("real SFU grid: one, two, three, four and nine people at both sizes and the
     await expect(main.page.locator(".hc-header__meta")).toContainText("9 inside");
     await expect(main.page.getByTestId("call-duration")).toBeVisible();
     await expect(controls(main.page).locator(".hc-avatar")).toHaveCount(0);
-    for (const label of ["Search", "Pins", "Server settings"]) await expect(main.page.locator(".hc-center .hc-header").getByRole("button", { name: label, exact: true })).toBeVisible();
+    await expect(main.page.locator(".hc-center .hc-header").getByRole("button", { name: "Sidebar", exact: true })).toBeVisible();
+    for (const label of ["Search", "Pinned"]) await expect(main.page.getByRole("tab", { name: label, exact: true })).toBeVisible();
+    await expect(main.page.locator(".hc-left").getByRole("button", { name: "Settings", exact: true })).toBeVisible();
     await captureVoiceTrace(contexts, request, auth(owner), lounge, test.info(), "success");
   } catch (error) {
     // Snapshot before Leave/close destroys the missing peer's evidence. Preserve the original stack.
@@ -270,7 +273,7 @@ test("desktop person card outside dismissal preserves focus, replacement and Sea
     await original.click();
     await expect(card).toBeVisible();
     // Assert the real outside action and its destination focus after dismissal.
-    await header.getByRole("button", { name: "Search", exact: true }).click();
+    await page.locator(".hc-right").getByRole("tab", { name: "Search", exact: true }).click();
     await expect(card).toHaveCount(0);
     await expect(page.getByTestId("screen-search")).toHaveCount(1);
     await expect(page.getByTestId("screen-search").getByRole("textbox", { name: "Search messages", exact: true })).toBeFocused();
@@ -603,7 +606,7 @@ test("Splash: fast skip, slow real session restore, one mark, landing, phone fad
       expect(frames.every(frame => frame.marks <= 1)).toBe(true);
       if (size.width === 1280 && !reduced) expect(frames.filter(frame => frame.out === "fly").every(frame => frame.marks === 1)).toBe(true);
       // Signing out and back in within this module lifetime must not show Splash again.
-      await page.getByRole("button", { name: "Server settings", exact: true }).click();
+      await openSettings(page);
       await page.getByTestId("screen-settings").getByRole("button", { name: "Profile", exact: true }).click();
       await page.getByTestId("screen-settings").getByRole("button", { name: "Sign out", exact: true }).click();
       await expect(page.getByTestId("screen-sign-in").or(page.getByTestId("screen-welcome"))).toBeVisible();
@@ -621,7 +624,7 @@ test("People header to person to Message closes the sheet on phone and tablet", 
     try {
       const page = await context.newPage(); page.setDefaultTimeout(15000);
       await page.goto("/"); await signIn(page, "p4_1", password);
-      await page.locator(".hc-center .hc-header").getByRole("button", { name: "People", exact: true }).click();
+      await openSidebarTab(page, "People");
       await page.getByTestId("people").getByRole("button", { name: "p4_owner", exact: true }).click();
       await page.getByTestId("person-card").getByRole("button", { name: "Message", exact: true }).click();
       await expect(page.locator(".hc-center .hc-header h1")).toHaveText("p4_owner");

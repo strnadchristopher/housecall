@@ -1,3 +1,4 @@
+import { openSettings } from "./helpers";
 import { test, expect, type Page } from "@playwright/test";
 import { password, setup, signIn } from "./helpers";
 
@@ -35,7 +36,7 @@ test("onboarding: welcome, code sign-up into general, return to last chat, signe
   await expect(title(owner)).toHaveText("general");
 
   // Owner makes a multi-use, never-expiring invite through the settings tree.
-  await owner.getByRole("button", { name: "Server settings" }).click();
+  await openSettings(owner);
   await owner.getByTestId("screen-settings").getByRole("button", { name: "Invites", exact: true }).click();
   await owner.getByLabel("Can be used").selectOption("unlimited");
   await owner.getByLabel("Expires").selectOption("never");
@@ -69,7 +70,7 @@ test("onboarding: welcome, code sign-up into general, return to last chat, signe
   await owner.reload();
   await expect(title(owner)).toHaveText('general');
   await expect(owner.locator('input[type="password"]')).toHaveCount(0);
-  await owner.getByRole('button', { name: 'Server settings', exact: true }).click();
+  await openSettings(owner);
   await owner.getByTestId('screen-settings').getByRole('button', { name: 'Profile', exact: true }).click();
   await owner.getByRole('button', { name: 'Sign out', exact: true }).click();
   const signInScreen = owner.getByTestId("screen-sign-in");
@@ -120,7 +121,7 @@ test("onboarding: welcome, code sign-up into general, return to last chat, signe
   // The drawer is still open on the server he just joined: close it first.
   await bob.keyboard.press("Escape");
   await expect(bob.locator(".hc-shell")).toHaveAttribute("data-screen", "main");
-  await bob.getByRole("button", { name: "Server settings" }).click({ timeout: 10000 });
+  await openSettings(bob);
   const bobSettings = bob.getByTestId("screen-settings");
   await expect(bobSettings.getByRole("button", { name: "Invites", exact: true })).toHaveCount(0);
   await bobSettings.getByRole("button", { name: "Invite people", exact: true }).click({ timeout: 10000 });
@@ -162,7 +163,7 @@ test("onboarding: request access, owner approves, requester logs in", async ({ b
   const owner = await ownerCtx.newPage();
   await owner.goto("/");
   await signIn(owner, "owner");
-  await owner.getByRole("button", { name: "Server settings" }).click();
+  await openSettings(owner);
   const settings = owner.getByTestId("screen-settings");
   const row = settings.getByRole("button", { name: "Access requests", exact: true });
   await expect(row).toContainText("1");
@@ -193,7 +194,7 @@ test("onboarding: a closed server says so; Back walks the way you came", async (
   const owner = await ownerCtx.newPage();
   await owner.goto("/");
   await signIn(owner, "owner");
-  await owner.getByRole("button", { name: "Server settings" }).click();
+  await openSettings(owner);
   await owner.getByTestId("screen-settings").getByRole("button", { name: "Access requests", exact: true }).click();
   {
     const response = owner.waitForResponse(r => r.url().endsWith("/api/instance") && r.request().method() === "PATCH");

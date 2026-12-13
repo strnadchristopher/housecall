@@ -193,7 +193,7 @@ export function ChannelList() {
                 <span className="hc-channel__name">{channel.name}</span>
                 <span className="hc-channel__side">
                   <IconButton icon={"chat" as IconName} label={copy.channels.chatIn(channel.name)}
-                    onClick={() => { enter(channel.id); nav.set({ side: { kind: "tabs", tab: "chat" }, sheet: true }); }} />
+                    onClick={() => { enter(channel.id); nav.set({ side: { kind: "tabs", tab: "chat" }, sheet: true, sideOpen: true }); }} />
                 </span>
                 {members.length > 0 && <span className="hc-channel__n" aria-label={copy.channels.inside(members.length)}>{members.length}</span>}
               </div>

@@ -2,9 +2,12 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { spawn } from "node:child_process";
+import { spawn, execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { mkdir } from "node:fs/promises";
+const apps = process.env.HOUSECALL_TEST_APPS === "1";
 const stopPlex =
-  process.env.HOUSECALL_TEST_PLEX === "1"
+  (process.env.HOUSECALL_TEST_PLEX === "1" || apps)
     ? await (await import("./plex-fixture.mjs")).startPlexFixture()
     : undefined;
 const directory = await mkdtemp(join(tmpdir(), "housecall-e2e-"));
@@ -19,18 +22,16 @@ if (wantsScanner && !existsSync(clamdSocket)) {
 const binary =
   process.env.HOUSECALL_TEST_BINARY ??
   resolve("../target/debug/housecall-server");
-const child = spawn(binary, [], {
-  stdio: "inherit",
-  env: {
+const environment = {
     ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(HOUSECALL_|SFU_|PLEX_|GIMME_|GIPHY_|SWITCHBOARD_|PUSH_|APNS_|FCM_|DJ_|SPOTIFY_|YT_DLP_|RESEND_)/.test(key))),
     GIMME_DRY_RUN: "true",
     DJ_ENABLED: "false",
     ...(wantsScanner ? { HOUSECALL_CLAMD_SOCKET: clamdSocket } : {}),
     HOUSECALL_BIND: "127.0.0.1:3031",
-    ...(process.env.HOUSECALL_TEST_PHASE4 === "1" || process.env.HOUSECALL_TEST_VOICE === "1" || process.env.HOUSECALL_TEST_DM_CALLS === "1" || process.env.HOUSECALL_TEST_VOICECHANNELS === "1" || process.env.HOUSECALL_TEST_VOICESHOTS === "1" || process.env.HOUSECALL_TEST_MEDIASHOTS === "1" || process.env.HOUSECALL_TEST_SHELL === "1" || process.env.HOUSECALL_TEST_SHOTS === "1"
+    ...(apps || process.env.HOUSECALL_TEST_PHASE4 === "1" || process.env.HOUSECALL_TEST_VOICE === "1" || process.env.HOUSECALL_TEST_DM_CALLS === "1" || process.env.HOUSECALL_TEST_VOICECHANNELS === "1" || process.env.HOUSECALL_TEST_VOICESHOTS === "1" || process.env.HOUSECALL_TEST_MEDIASHOTS === "1" || process.env.HOUSECALL_TEST_SHELL === "1" || process.env.HOUSECALL_TEST_SHOTS === "1"
       ? { SFU_BIND: "127.0.0.1:50010", SFU_PUBLIC_IP: "127.0.0.1" }
       : {}),
-    ...(process.env.HOUSECALL_TEST_PLEX === "1"
+    ...((process.env.HOUSECALL_TEST_PLEX === "1" || apps)
       ? { PLEX_URL: "http://127.0.0.1:3032", PLEX_TOKEN: "fixture-secret" }
       : {}),
     HOUSECALL_ORIGIN: "http://localhost:1420",
@@ -39,8 +40,35 @@ const child = spawn(binary, [], {
     HOUSECALL_MEDIA_DIR: join(directory, "media"),
     HOUSECALL_MEDIA_KEY: "11".repeat(32),
     HOUSECALL_SETUP_TOKEN: "test-setup-token-at-least-32-characters",
-  },
-});
+};
+let stopVm;
+let fixturePath;
+if (apps && process.platform !== "win32") {
+  // Initialize the normal disposable schema first; discover its actual generated Lounge id.
+  // No credentials or application state are fabricated or modified in the database.
+  // Keep Playwright's final readiness port closed until all app fixtures are ready.
+  const bootstrapBind = "127.0.0.1:3033";
+  const bootstrap = spawn(binary, [], { stdio: "inherit", env: { ...environment, HOUSECALL_BIND: bootstrapBind } });
+  const exited = new Promise(resolve => bootstrap.once("close", resolve));
+  let startupError;
+  bootstrap.once("error", error => { startupError = error; });
+  try {
+    const deadline = Date.now() + 15000;
+    while (true) {
+      try { if ((await fetch(`http://${bootstrapBind}/api/health`)).ok) break; } catch {}
+      if (startupError || bootstrap.exitCode !== null || Date.now() > deadline) throw Error("Apps fixture initialization failed");
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    const { stdout } = await promisify(execFile)("python3", ["-c", "import sqlite3,sys; db=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True); print(db.execute(\"SELECT id FROM channels WHERE kind='voice' AND name='Lounge'\").fetchone()[0])", environment.HOUSECALL_DATABASE]);
+    environment.HOUSECALL_VM_CHANNEL_ID = stdout.trim();
+  } finally { bootstrap.kill("SIGTERM"); await exited; }
+  const vm = await (await import("./vm-fixture.mjs")).startVmFixture(directory);
+  Object.assign(environment, vm.env); stopVm = vm.stop;
+  fixturePath = resolve(process.env.HOUSECALL_TEST_APPS_FIXTURE ?? "test-results/apps-fixture.json");
+  await mkdir(resolve(fixturePath, ".."), { recursive: true });
+  await writeFile(fixturePath, JSON.stringify({ directory, channel: environment.HOUSECALL_VM_CHANNEL_ID }));
+}
+const child = spawn(binary, [], { stdio: "inherit", env: environment });
 if (process.env.HOUSECALL_TEST_PID_PATH && child.pid)
   await writeFile(process.env.HOUSECALL_TEST_PID_PATH, String(child.pid));
 let cleaning;
@@ -50,6 +78,8 @@ function cleanup() {
     if (process.env.HOUSECALL_TEST_PID_PATH) await rm(process.env.HOUSECALL_TEST_PID_PATH, { force: true });
     await stopPlex?.();
     await stopClamd?.();
+    await stopVm?.();
+    if (fixturePath) await rm(fixturePath, { force: true });
     await rm(directory, { recursive: true, force: true });
   })();
 }

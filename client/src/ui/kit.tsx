@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type Ref } from "react";
 import { useChat } from "../core/context";
 import { copy } from "./copy";
 import { afterExit, prefersReducedMotion } from "./tokens/motion";
@@ -17,6 +17,7 @@ const ICONS = {
   house: "M3.600 9.200L10 3.600l6.400 5.600v7.600H3.600zM8.200 16.800v-3.500a1.800 1.800 0 0 1 3.600 0v3.500",
   scan: "M3.500 7.200V5.300a1.800 1.800 0 0 1 1.800-1.800h1.900M12.800 3.500h1.900a1.800 1.800 0 0 1 1.800 1.800v1.900M16.500 12.800v1.900a1.800 1.800 0 0 1-1.800 1.800h-1.900M7.200 16.500H5.300a1.800 1.800 0 0 1-1.800-1.800v-1.900",
   search: "M9 3.5a5.5 5.5 0 1 0 0 11a5.5 5.5 0 0 0 0-11M13.2 13.2L17 17",
+  sidebar: "M4 3.5h12a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2ZM12 4v12",
   settings: "M3 6.5h2M9 6.5h8M3 13.5h8M15 13.5h2M7 4.5a2 2 0 1 0 0 4a2 2 0 0 0 0-4M13 11.5a2 2 0 1 0 0 4a2 2 0 0 0 0-4",
   gear: "M8.2 4.8L8.4 2.8L11.6 2.8L11.8 4.8L13.6 5.9L15.4 5.0L17.1 7.8L15.4 8.9L15.4 11.1L17.1 12.2L15.4 15.0L13.6 14.1L11.8 15.2L11.6 17.2L8.4 17.2L8.2 15.2L6.4 14.1L4.6 15.0L2.9 12.2L4.6 11.1L4.6 8.9L2.9 7.8L4.6 5.0L6.4 5.9zM10 7.7a2.3 2.3 0 1 0 0 4.6a2.3 2.3 0 0 0 0 -4.6",
   mail: "M5 5h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2M3.6 6.4L10 11l6.4-4.6",
@@ -205,7 +206,7 @@ export function MediaDropzone({ label, accept, maxBytes, value, onChange, hint, 
 }
 
 export function IconButton({ icon, label, text, off, active, className, ...rest }: {
-  icon: IconName; label: string; text?: string; off?: boolean; active?: boolean;
+  icon: IconName; label: string; text?: string; off?: boolean; active?: boolean; ref?: Ref<HTMLButtonElement>;
 } & ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
     <button type="button" {...rest} className={cx("hc-ibtn", active && "is-active", className)} aria-label={label} title={label}>

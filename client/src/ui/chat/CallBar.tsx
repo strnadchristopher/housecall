@@ -37,9 +37,9 @@ export function CallBar() {
           <strong>{copy.call.inCallIn(call.conversationName ?? "")}</strong>
           {call.error && <small>{call.error}</small>}
         </div>
-        {confirming
+        {call.phase !== "failed" && (confirming
           ? <><Button kind="primary" onClick={() => { setConfirming(false); void call.join(chat.current!.id); }}>{copy.call.switchCall}</Button><Button kind="text" onClick={() => setConfirming(false)}>{copy.common.cancel}</Button></>
-          : <Button onClick={() => setConfirming(true)}>{copy.call.join}</Button>}
+          : <Button onClick={() => setConfirming(true)}>{copy.call.join}</Button>)}
         <CallControls />
       </section>
     );
@@ -81,7 +81,7 @@ export function CallBar() {
       </div>
       {sheet && (
         <Button kind="plain" className="hc-callbar__chat" aria-label={chat.current.mentions > 0 ? copy.call.chatUnread(chat.current.mentions) : copy.call.chat}
-          onClick={() => nav.set({ side: { kind: "tabs", tab: "chat" }, sheet: true })}>
+          onClick={() => nav.set({ side: { kind: "tabs", tab: "chat" }, sheet: true, sideOpen: true })}>
           {copy.call.chat}{chat.current.mentions > 0 && <span className="hc-count" aria-hidden="true">{chat.current.mentions}</span>}
         </Button>
       )}

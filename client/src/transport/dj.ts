@@ -15,13 +15,16 @@ export class DjPlayer {
   private offset?: number;
   private trackId?: string;
   private clockHealthy = true;
-  constructor(private audio: HTMLAudioElement, private api: Api, private error: (message: string) => void) {}
+  private gestureRequired = false;
+  private playing = () => { this.gestureRequired = false; this.needsGesture?.(false); };
+  constructor(private audio: HTMLAudioElement, private api: Api, private error: (message: string) => void, private needsGesture?: (required: boolean) => void) {}
   async load(path: string, channel: string) {
     this.destroy();
     this.trackId = path.split("/").at(-1);
     this.clockHealthy = true;
     const abort = new AbortController();
     this.abort = abort;
+    this.audio.addEventListener("playing", this.playing);
     this.audio.onloadedmetadata = () => { if (!abort.signal.aborted) this.sync(); };
     const clock = async () => {
       const started = Date.now();
@@ -43,13 +46,32 @@ export class DjPlayer {
     this.clockTimer = setInterval(() => void clock(), 5000);
     this.timer = setInterval(() => this.sync(), 250);
     void clock();
-    const stream = new FragmentedMedia(this.audio, this.api, () => 'audio/mp4; codecs="opus"', message => {
+    const stream = new FragmentedMedia(this.audio, this.api, () => 'audio/mp4; codecs="opus"', { failed: (message, cause) => {
       if (abort.signal.aborted) return;
       if (message === "legacy_dj_ogg") void this.loadLegacy(path, abort);
-      else { this.destroy(); this.error(message); }
-    });
+      else void this.mediaFailed(message, cause, channel, abort);
+    } });
     this.stream = stream;
     await stream.load(path);
+  }
+
+  private async mediaFailed(message: string, cause: unknown, channel: string, abort: AbortController) {
+    // Retirement can reach the media endpoint before the adapter receives the
+    // new activity. Only an authorized snapshot can distinguish it from a
+    // missing current asset; never classify by server error text.
+    if (cause instanceof ApiError && cause.status === 404) {
+      try {
+        const snapshot = await this.api.get<ActivitySnapshot>(`/api/channels/${encodeURIComponent(channel)}/activity`, abort.signal);
+        if (abort.signal.aborted) return;
+        this.update(snapshot);
+      } catch (error) {
+        message = error instanceof Error ? error.message : String(error);
+      }
+    }
+    // update() may retire this load, or another load may have replaced it
+    // while the classification request (including its rejection) was pending.
+    if (abort.signal.aborted) return;
+    this.destroy(); this.error(message);
   }
 
   /** Upgrade compatibility for existing scanned Ogg cache entries only. New
@@ -89,6 +111,7 @@ export class DjPlayer {
     const changed = this.snapshot?.revision !== snapshot.revision;
     this.snapshot = snapshot;
     this.receivedAt = performance.now();
+    if (snapshot.playback.media_id !== this.trackId) { this.destroy(); return; }
     this.sync(changed);
   }
   private sync(authorityChanged = false) {
@@ -103,13 +126,19 @@ export class DjPlayer {
     // A new authoritative revision can still supersede an in-flight seek.
     if ((!this.audio.seeking || authorityChanged) && Math.abs(this.audio.currentTime - target) > (state.playing ? 0.35 : 0.02)) this.audio.currentTime = target;
     const current = this.abort;
-    if (state.playing && this.audio.paused) void this.audio.play().catch(() => {
-      if (!current.signal.aborted) this.error("Tap the DJ audio play control to enable sound on this device");
+    if (state.playing && this.audio.paused && !this.gestureRequired) void this.audio.play().catch(() => {
+      if (current.signal.aborted) return;
+      this.gestureRequired = true;
+      if (this.needsGesture) this.needsGesture(true);
+      else this.error("Enable sound to play DJ audio on this device");
     });
     if (!state.playing) this.audio.pause();
   }
   destroy() {
     this.abort?.abort();
+    this.audio.removeEventListener("playing", this.playing);
+    this.gestureRequired = false;
+    this.needsGesture?.(false);
     clearInterval(this.timer);
     clearInterval(this.clockTimer);
     this.audio.onloadedmetadata = null;

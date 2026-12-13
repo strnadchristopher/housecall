@@ -177,6 +177,7 @@ pub fn routes() -> Router<AppState> {
         .route("/channels/{id}/plex/sections", get(sections))
         .route("/channels/{id}/plex/items", get(items))
         .route("/channels/{id}/plex/metadata/{rating}", get(metadata))
+        .route("/channels/{id}/plex/thumb/{rating}", get(thumb))
         .route(
             "/channels/{id}/plex/playback",
             get(current).post(start).delete(stop),
@@ -259,6 +260,41 @@ async fn metadata(
         .metadata(&rating)
         .await
         .map_err(provider_error)?)))
+}
+/// A poster for the shared browser. Same gate as every Plex route: the caller is in this call and the
+/// activity is Plex. The server fetches and checks the image; the client never sees a provider URL.
+async fn thumb(
+    State(s): State<AppState>,
+    Extension(p): Extension<Principal>,
+    Path((channel, rating)): Path<(String, String)>,
+) -> Result<Response, ApiError> {
+    authorize(&s, &p, &channel).await?;
+    let g = gateway(&s)?;
+    let permit = g
+        .streams
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| ApiError(StatusCode::TOO_MANY_REQUESTS, "too many Plex streams"))?;
+    let image = g
+        .provider
+        .thumb(&rating)
+        .await
+        .map_err(|error| match error {
+            housecall_activities::Error::Invalid(_) => {
+                ApiError(StatusCode::BAD_REQUEST, "invalid Plex item")
+            }
+            other => provider_error(other),
+        })?;
+    drop(permit);
+    Ok((
+        [
+            (header::CONTENT_TYPE, image.mime),
+            (header::CACHE_CONTROL, "private, max-age=300"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        image.bytes,
+    )
+        .into_response())
 }
 async fn current(
     State(s): State<AppState>,
@@ -671,6 +707,7 @@ mod tests {
                 json!(null),
             ),
             ("GET", "/api/channels/room/plex/metadata/42", json!(null)),
+            ("GET", "/api/channels/room/plex/thumb/42", json!(null)),
             ("GET", "/api/channels/room/plex/playback", json!(null)),
             (
                 "POST",

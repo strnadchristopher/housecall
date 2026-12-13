@@ -863,7 +863,7 @@ fn cleanup(player: &Player) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use axum::http::Request;
     use http_body_util::BodyExt;
@@ -1081,12 +1081,12 @@ mod tests {
             }
         }
     }
-    struct VoiceFixture {
+    pub(crate) struct VoiceFixture {
         stop: Arc<AtomicBool>,
         thread: Option<std::thread::JoinHandle<()>>,
     }
     impl VoiceFixture {
-        async fn start(state: &mut AppState) -> Self {
+        pub(crate) async fn start(state: &mut AppState) -> Self {
             let db = state.db.clone();
             let sfu=Arc::new(housecall_sfu::Sfu::start("127.0.0.1:0".parse().unwrap(),"127.0.0.1".parse().unwrap(),Arc::new(move|room,user,session|{let db=db.lock().unwrap();member(&db,user,room).is_ok()&&db.query_row("SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?1 AND user_id=?2 AND expires_at>?3)",params![session,user,now()],|r|r.get::<_,bool>(0)).unwrap_or(false)})).unwrap());
             let mut peers = Vec::new();
@@ -1546,19 +1546,13 @@ mod tests {
         );
         println!("DJ fixture:3 actual UDP voice connections;2 local espeak introductions+FFmpeg Opus songs;loopback-only Switchboard/CDN;fixture scanner;encrypted cache;authenticated64-byte range and complete audio probe;sharedvotes/naturaladvance;no live providers");
     }
-    #[tokio::test]
-    #[ignore = "manual isolated three-browser DJ playback fixture; requires quiet host, Vite and Playwright"]
-    async fn three_browsers_decode_and_synchronize_dj_fixture() {
-        use std::future::IntoFuture;
-        use tokio::io::AsyncWriteExt;
-        let provider = Fixture::with_song_seconds(90);
-        let cache = tempfile::tempdir().unwrap();
-        let scratch = tempfile::tempdir_in("/dev/shm").unwrap();
-        let mut state = state();
-        let _voice = VoiceFixture::start(&mut state).await;
-        state.media = Some(Arc::new(Store::new(cache.path(), [9; 32]).unwrap()));
-        state.scanner = Arc::new(CleanFixture);
-        state.dj = Some(Arc::new(Player {
+    // Shared with the browser harness; available only in the library test binary.
+    fn browser_fixture_player(
+        state: &AppState,
+        provider: &Fixture,
+        scratch: &FsPath,
+    ) -> Arc<Player> {
+        Arc::new(Player {
             resolver: Resolver {
                 yt_dlp: "unused-fixture".into(),
                 spotify_access_token: None,
@@ -1572,7 +1566,7 @@ mod tests {
             }),
             ffmpeg: "ffmpeg".into(),
             ffprobe: "ffprobe".into(),
-            scratch: scratch.path().into(),
+            scratch: scratch.into(),
             store: state.media.clone().unwrap(),
             scanner: state.scanner.clone(),
             db: state.db.clone(),
@@ -1585,7 +1579,82 @@ mod tests {
                 source: "https://www.youtube.com/watch?v=aaaaaaaaaaa".into(),
                 stream_url: format!("{}audio", provider.origin),
             }),
-        }));
+        })
+    }
+
+    async fn serve_apps_fixture() {
+        // No production configure path can select this resolver/downloader. Require the
+        // parent's private runtime directory and exact loopback configuration.
+        let runtime =
+            std::fs::canonicalize(std::env::var("HOUSECALL_DJ_RUNTIME").unwrap()).unwrap();
+        let tmp = std::fs::canonicalize(std::env::var("TMPDIR").expect("explicit TMPDIR required"))
+            .unwrap();
+        assert!(runtime.starts_with(&tmp) && runtime != tmp && !tmp.starts_with("/tmp"));
+        for (key, value) in [
+            ("SFU_BIND", "127.0.0.1:50010"),
+            ("SFU_PUBLIC_IP", "127.0.0.1"),
+            ("PLEX_URL", "http://127.0.0.1:3032"),
+            ("PLEX_TOKEN", "fixture-secret"),
+        ] {
+            assert_eq!(
+                std::env::var(key).as_deref(),
+                Ok(value),
+                "invalid fixture configuration: {key}"
+            );
+        }
+        let isolated = tempfile::tempdir_in(&runtime).unwrap();
+        let database = isolated.path().join("database.sqlite");
+        let mut state = AppState::new(
+            database.to_str().unwrap(),
+            "test-setup-token-at-least-32-characters",
+        )
+        .unwrap();
+        state.client_origins = vec!["http://127.0.0.1:1420".parse().unwrap()];
+        state.media = Some(Arc::new(
+            Store::new(isolated.path().join("media"), [9; 32]).unwrap(),
+        ));
+        state.scanner = Arc::new(CleanFixture);
+        let scratch = isolated.path().join("scratch");
+        std::fs::create_dir(&scratch).unwrap();
+        let provider = Fixture::with_song_seconds(90);
+        state.dj = Some(browser_fixture_player(&state, &provider, &scratch));
+        crate::voice::configure(&mut state).unwrap();
+        crate::plex::configure(&mut state).unwrap();
+        crate::voice::spawn_sweeper(&state);
+        spawn_worker(&state);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:3031")
+            .await
+            .unwrap();
+        let stop = runtime.join("stop");
+        println!("Steve full-app fixture ready: loopback API/SFU/Plex; ordinary setup/invite routes; no preseeded users or voice peers");
+        axum::serve(listener, crate::app(state, None))
+            .with_graceful_shutdown(async move {
+                let deadline = Instant::now() + Duration::from_secs(600);
+                while !stop.exists() && Instant::now() < deadline {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            })
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "manual isolated three-browser DJ playback fixture; requires quiet host, Vite and Playwright"]
+    async fn three_browsers_decode_and_synchronize_dj_fixture() {
+        use std::future::IntoFuture;
+        use tokio::io::AsyncWriteExt;
+        if std::env::var("HOUSECALL_DJ_SERVE_APPS").as_deref() == Ok("1") {
+            serve_apps_fixture().await;
+            return;
+        }
+        let provider = Fixture::with_song_seconds(90);
+        let cache = tempfile::tempdir().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let mut state = state();
+        let _voice = VoiceFixture::start(&mut state).await;
+        state.media = Some(Arc::new(Store::new(cache.path(), [9; 32]).unwrap()));
+        state.scanner = Arc::new(CleanFixture);
+        state.dj = Some(browser_fixture_player(&state, &provider, scratch.path()));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let api =

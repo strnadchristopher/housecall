@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { clock } from "../format";
 import { Signal } from "../shell/CallDock";
 import { DmSecurityLabel } from "../security/DmSecurity";
@@ -25,7 +25,11 @@ export function ChannelHeader() {
   const inside = chat.current ? call.rooms[chat.current.id]?.length ?? 0 : 0;
   const phone = usePhone();
   const sheet = useSheet();
-  const side = (kind: "search" | "pins") => nav.set({ side: nav.side.kind === kind && !sheet ? { kind: "tabs", tab: "people" } : { kind }, sheet: true });
+  // One button opens the sidebar: a sheet on narrow screens, the right column on wide ones.
+  const open = sheet ? nav.sheet : nav.sideOpen;
+  const unreadId = useId();
+  // While the stage owns the center, chat lives in the sidebar: the button carries its unread count until Chat is showing.
+  const unread = calling && !(open && nav.side.tab === "chat") ? chat.current?.mentions ?? 0 : 0;
   // On a phone the other conversations live in the drawer, so the menu button says when one of them wants you.
   const elsewhere = chat.conversations.filter(conversation => conversation.id !== chat.current?.id).reduce((sum, conversation) => sum + conversation.mentions, 0);
   return (
@@ -45,12 +49,13 @@ export function ChannelHeader() {
         <DmSecurityLabel />
         {peer?.bio && <small className="hc-header__bio">{peer.bio}</small>}
       </div>
-      {calling && <span className="hc-header__chat"><IconButton icon="chat" label={chat.current?.mentions ? copy.call.chatUnread(chat.current.mentions) : copy.call.chat} active={nav.side.kind === "tabs" && nav.side.tab === "chat" && (!sheet || nav.sheet)} onClick={() => nav.set({ side: { kind: "tabs", tab: "chat" }, sheet: !nav.sheet })} />{!!chat.current?.mentions && (sheet ? !nav.sheet : nav.side.kind !== "tabs" || nav.side.tab !== "chat") && <span className="hc-count" aria-hidden="true">{chat.current.mentions}</span>}</span>}
       {call.available && peer && !calling && <IconButton icon="phone" label={copy.call.callPerson(peer.name)} onClick={() => void call.callPerson(peer.id)} />}
-      <IconButton icon="search" label={copy.header.search} active={nav.side.kind === "search"} onClick={() => side("search")} />
-      <IconButton icon="pin" label={copy.header.pins} active={nav.side.kind === "pins"} onClick={() => side("pins")} />
-      {sheet && <IconButton icon="people" label={copy.header.people} onClick={() => nav.set({ side: { kind: "tabs", tab: "people" }, sheet: true })} />}
-      <IconButton icon="settings" label={copy.header.settings} onClick={() => nav.set({ main: "settings", section: phone ? null : identity.owner ? "invites" : "about" })} />
+      <span className="hc-header__side">
+        <IconButton icon="sidebar" label={copy.header.sidebar} data-side-button="" aria-expanded={open} aria-controls="hc-side" aria-describedby={unread ? unreadId : undefined} active={open && !sheet}
+          onClick={() => nav.set(sheet ? { sheet: !nav.sheet } : { sideOpen: !nav.sideOpen })} />
+        {unread > 0 && <span className="hc-count" aria-hidden="true">{unread}</span>}
+        {unread > 0 && <span className="hc-sr" id={unreadId}>{copy.header.sidebarUnread(unread)}</span>}
+      </span>
     </header>
   );
 }
