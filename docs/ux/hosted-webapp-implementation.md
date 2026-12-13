@@ -1,10 +1,7 @@
 # HouseCall hosted webapp implementation candidate
 
 Date: 2026-11-17. Base: `25e77650725f6fbc7035a81b7696bf6ae37a4e91`.
-Worktree: `/home/christopher/GitHub/.worktrees/chriscord/hosted-webapp`,
-branch `noah/hosted-webapp`. One Codex implementer; no additional agents,
-commits, pushes, deployments, production access or external test targets.
-Model/effort and session identifiers are not exposed in this task context.
+Historical implementation notes for the initial hosted client.
 The pre-existing untracked `hosted-webapp-design.md` was read and preserved.
 
 **Candidate, not ready to ship.** Source and focused unit/build checks exist;
@@ -126,7 +123,7 @@ before Rust builds). Do not weaken this sandbox or change fixtures to skip netwo
 assertions. No production access is required or authorized by these commands.
 
 ```sh
-cd /home/christopher/GitHub/.worktrees/chriscord/hosted-webapp
+cd "$(git rev-parse --show-toplevel)"
 df -h .
 export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
 cargo fmt --all -- --check

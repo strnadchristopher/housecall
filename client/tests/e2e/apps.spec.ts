@@ -582,7 +582,7 @@ for (const scheme of ['light', 'dark'] as const) test(`shared VM decodes a synth
 
 for (const scheme of ['light', 'dark'] as const) test(`Steve queues a real provider fixture song for both call members (${scheme})`, async ({ app, request }, info) => {
   const me = await json(request, '/api/me', undefined, owner, 'GET');
-  test.skip(me.capabilities.dj !== true, 'Missing backend dependency: DJ loopback fixture is cfg(test)-only in server/src/dj.rs; start-server cannot configure AudioDownloader::loopback_fixture. Noah must expose an isolated fixture binary; no UI/API mock substitutes for queue acceptance.');
+  test.skip(me.capabilities.dj !== true, 'Requires the isolated DJ loopback provider binary; no UI or API mocks.');
   const { pages, auth } = await app.open(scheme);
   let channel: string | undefined;
   {
