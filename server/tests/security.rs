@@ -717,6 +717,23 @@ async fn rate_limits_and_no_remote_embed_fetch() {
     assert!(m.get("embed").is_none());
 }
 #[tokio::test]
+async fn instance_reads_do_not_consume_the_public_write_budget() {
+    let mut state = AppState::new(":memory:", SETUP).unwrap();
+    state.public_auth_limit = 1;
+    let api = app(state, None);
+    for _ in 0..3 {
+        assert_eq!(
+            call(&api, "GET", "/api/instance", None, json!({})).await.0,
+            StatusCode::OK
+        );
+    }
+    for limited in [false, true] {
+        let result = call(&api, "POST", "/api/access-requests", None, json!({})).await;
+        assert_eq!(result.0 == StatusCode::TOO_MANY_REQUESTS, limited);
+    }
+}
+
+#[tokio::test]
 async fn login_and_invite_accept_rate_limits_are_independent() {
     let mut state = AppState::new(":memory:", SETUP).unwrap();
     state.public_auth_limit = 1;

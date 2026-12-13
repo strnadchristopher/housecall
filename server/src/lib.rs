@@ -434,7 +434,10 @@ async fn public_limit(
     next: Next,
 ) -> Result<Response, ApiError> {
     let path = req.uri().path();
-    let route = if path.ends_with("/link/claim") {
+    // Discovery and owner refreshes must not consume the public write budget.
+    let route = if req.method() == axum::http::Method::GET && path.ends_with("/instance") {
+        "instance-read"
+    } else if path.ends_with("/link/claim") {
         "link-claim"
     } else if path.starts_with("/api/link/request") {
         "link-request"
@@ -447,7 +450,7 @@ async fn public_limit(
             _ => "public",
         }
     };
-    let max = if route == "link-result" {
+    let max = if matches!(route, "link-result" | "instance-read") {
         600
     } else {
         s.public_auth_limit

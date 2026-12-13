@@ -75,7 +75,6 @@ try {
       res.end(readFileSync(file));
     } catch { res.writeHead(404); res.end(); }
   });
-  await listen(app, 43185);
   // Server-signed outbound publication uses a loopback-only debug test override.
   const publication = createServer((req, res) => {
     // Community publication gets its own bounded bucket, separate from browser auth/search.
@@ -118,6 +117,9 @@ try {
     });
     await listen(community, port);
   }
+  // Playwright uses the app URL as its readiness check. Both TLS communities
+  // must already be seeded and accepting connections before it starts.
+  await listen(app, 43185);
   process.stdout.write('Synthetic hosted acceptance fixture ready.\n');
 } catch (error) {
   process.stderr.write(`Hosted fixture refused: ${error.code ?? error.message}. No sandbox fallback.\n`);

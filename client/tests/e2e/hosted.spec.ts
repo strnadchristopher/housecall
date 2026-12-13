@@ -39,7 +39,11 @@ async function add(page: Page, origin: string, user = 'fixture_owner') {
   await picker(page); await page.getByRole('option', { name: 'Add server', exact: true }).click();
   await page.locator('.hc-picker__form input').fill(origin); await page.locator('.hc-picker__form button[type=submit]').click();
   const login = page.getByTestId('screen-sign-in');
-  const name = login.getByLabel('Username', { exact: true }); if (await name.isVisible()) await name.fill(user);
+  // A newly added community has no remembered identity. Wait for the form
+  // to mount instead of skipping the username when discovery is still running.
+  const name = login.getByLabel('Username', { exact: true });
+  await name.fill(user);
+  await expect(name).toHaveValue(user);
   await login.getByLabel('Password', { exact: true }).fill(communityPassword); await login.getByRole('button', { name: 'Log in', exact: true }).click();
   await expect(page.getByTestId('screen-composer')).toBeVisible();
 }
