@@ -847,6 +847,23 @@ for (const scheme of ['light', 'dark'] as const) test(`Steve queues a real provi
     await queueSong('Queued');
     for (const page of pages) await expect(page.getByTestId('dj-queue').locator('strong')).toHaveText([title]);
     await shot(pages, info, 'steve-queue');
+    const header = pages[1].locator('.hc-header.is-calling');
+    await expect(header.locator('.hc-signal')).toBeVisible();
+    const geometry = await header.evaluate(el => {
+      const box = (selector: string) => el.querySelector(selector)!.getBoundingClientRect();
+      const middle = (r: DOMRect) => r.top + r.height / 2;
+      const center = middle(box('.hc-header__menu'));
+      return {
+        controls: ['.hc-header__glyph', '.hc-signal', '.hc-header__side'].map(s => Math.abs(middle(box(s)) - center)),
+        text: Math.abs((box('h1').top + box('.hc-header__meta').bottom) / 2 - center),
+        hit: box('.hc-signal').height,
+      };
+    });
+    expect(Math.max(...geometry.controls, geometry.text)).toBeLessThanOrEqual(1);
+    expect(geometry.hit).toBeGreaterThanOrEqual(44);
+    await header.locator('.hc-signal').tap();
+    await expect(header.getByRole('tooltip')).toBeInViewport({ ratio: 1 });
+    await header.locator('.hc-signal').tap();
     await closeApp(pages[0], 'Steve');
     for (const page of pages) await expect(page.getByTestId('screen-dj')).toHaveCount(0);
     } finally { await resetTrace.finish(); }

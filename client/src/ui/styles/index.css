@@ -944,7 +944,7 @@ p { text-wrap: pretty; }
   .hc-header h1 { grid-column: 2; line-height: 1.2; }
   .hc-header__title > small { grid-column: 2; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .hc-header__meta { grid-column: 2; grid-row: 2; gap: var(--hc-space-1); padding-top: 0; font-size: var(--hc-text-xs); line-height: 1.3; }
-  .hc-header__meta .hc-signal { width: 20px; height: 16px; padding: 1px 2px 2px; margin-inline-start: -2px; }
+
 }
 
 @media (max-width: 22.5em) {
@@ -1825,10 +1825,10 @@ p { text-wrap: pretty; }
 .hc-msg__bar .hc-msg__optional { display: none; }
 @media (max-width: 47.5em) {
   .hc-msg__bar .hc-msg__optional { display: inline-flex; }
-  /* Retain every header control. The title and call status keep their own row. */
-  .hc-header.is-calling { flex-wrap: wrap; }
-  .hc-header.is-calling .hc-header__title { flex: 1 1 calc(100% - 60px); }
-  .hc-header.is-calling .hc-header__meta .hc-signal { width: var(--hc-hit); height: var(--hc-hit); flex: none; }
+  /* Keep the connection button's hit area out of the status text line. */
+  .hc-header.is-calling > .hc-signal { width: var(--hc-hit); height: var(--hc-hit); padding: 0 0 calc((var(--hc-hit) - 13px) / 2); }
+  .hc-header.is-calling > .hc-signal .hc-tip { inset: 100% 0 auto auto; width: max-content; max-width: 65vw; white-space: normal; }
+  .hc-header__meta time { font-variant-numeric: tabular-nums; }
 }
 @media (min-width: 47.51em) { .hc-tile__name { min-height: 0; } }
 

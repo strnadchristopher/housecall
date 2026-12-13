@@ -45,11 +45,12 @@ export function ChannelHeader() {
         <h1>{chat.current?.name}</h1>
         {chat.current?.kind === "channel" && <small>{copy.header.in(identity.serverName)}</small>}
         {!calling && chat.current?.kind === "voice" && <small>{inside > 0 ? copy.channels.inside(inside) : copy.header.in(identity.serverName)}</small>}
-        {calling && <small className="hc-header__meta" role="status">{phone && <Signal />}{call.reconnecting ? copy.call.reconnecting : call.phase === "connecting" ? copy.call.connecting : call.phase === "failed" ? copy.call.failed : copy.voice.inside(call.participants.length)}{call.phase === "live" && call.joinedAt && <time data-testid="call-duration"> · {clock(Math.max(0, (now - call.joinedAt) / 1000))}</time>}</small>}
+        {calling && <small className="hc-header__meta" role="status">{call.reconnecting ? copy.call.reconnecting : call.phase === "connecting" ? copy.call.connecting : call.phase === "failed" ? copy.call.failed : copy.voice.inside(call.participants.length)}{call.phase === "live" && call.joinedAt && <time data-testid="call-duration"> · {clock(Math.max(0, (now - call.joinedAt) / 1000))}</time>}</small>}
         <DmSecurityLabel />
         {peer?.bio && <small className="hc-header__bio">{peer.bio}</small>}
       </div>
       {call.available && peer && !calling && <IconButton icon="phone" label={copy.call.callPerson(peer.name)} onClick={() => void call.callPerson(peer.id)} />}
+      {phone && calling && <Signal />}
       <span className="hc-header__side">
         <IconButton icon="sidebar" label={copy.header.sidebar} data-side-button="" aria-expanded={open} aria-controls="hc-side" aria-describedby={unread ? unreadId : undefined} active={open && !sheet}
           onClick={() => nav.set(sheet ? { sheet: !nav.sheet } : { sideOpen: !nav.sideOpen })} />
