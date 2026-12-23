@@ -3,15 +3,25 @@
 use housecall_media::{Error, Scanner, Status, Store, WithSecureScanner};
 use std::{
     fs,
-    io::{self, Read},
+    io::{self, Read, Write},
     os::unix::fs::PermissionsExt,
+    process::{Command, Stdio},
     time::{Duration, Instant},
 };
 
 fn fixture(script: &str, timeout: Duration) -> (tempfile::TempDir, WithSecureScanner) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("scanner");
-    fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+    // A child writes the script. If this process held it open for writing, a scanner forked by a
+    // parallel test could inherit the descriptor and make our exec fail with ETXTBSY.
+    let mut writer = Command::new("/bin/sh")
+        .args(["-c", "/bin/cat >\"$1\"", "sh"])
+        .arg(&path)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    write!(writer.stdin.take().unwrap(), "#!/bin/sh\n{script}\n").unwrap();
+    assert!(writer.wait().unwrap().success());
     fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
     let scanner = WithSecureScanner::new(path, timeout).unwrap();
     (dir, scanner)
